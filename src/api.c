@@ -233,7 +233,7 @@ static int enc_flags_ok(uint32_t enc_flags)
 
     if ((enc_flags &
          ~(uint32_t)(ZPSE_ENC_CHECKSUM | ZPSE_ENC_SPEED_MASK |
-                     ZPSE_ENC_LZ_FAST | ZPSE_ENC_HUF |
+                     ZPSE_ENC_LZ_FAST | ZPSE_ENC_TEXT_LZ | ZPSE_ENC_HUF |
                      ZPSE_ENC_REPACK | ZPSE_ENC_RLEFAST |
                       ZPSE_ENC_F64FAST | ZPSE_ENC_DPCM1 |
                       ZPSE_ENC_MRD)) != 0u) {

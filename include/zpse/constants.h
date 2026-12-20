@@ -216,6 +216,8 @@
  * transpose plus a predictor beats any LZ parse; what it gets is one LZ4 pass
  * per block with no decision machinery. */
 #define ZPSE_ENC_LZ_FAST        (UINT32_C(1) << 5)
+/* Text-tuned LZ4 parser, levels 1–9, standard block decoder. */
+#define ZPSE_ENC_TEXT_LZ        (UINT32_C(1) << 19)
 
 /* Also Huffman code the winning LZ payload (include/zpse/huf.h). Off by
  * default; the deepest level turns it on for itself, because it is the rung
