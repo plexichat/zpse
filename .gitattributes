@@ -1,0 +1,7 @@
+# Shell scripts must be LF in every checkout, on every platform.
+#
+# An MSYS/Cygwin bash tolerates a CRLF script but its *shebang* line does not,
+# and the CI job runs these on Linux, where `#!/usr/bin/env bash` is not a
+# valid interpreter name. Everything else in the tree is free to follow the
+# platform.
+*.sh text eol=lf
