@@ -3370,6 +3370,28 @@ static void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total)
  * 'is_last' and CRC handling as zpse_block_try_lz. It is the second LZ
  * decision point -- priced after the LZ+tile stage -- not a second codec. */
 #include "text_lz.h"
+
+/* The one LZ4-block producer for the ladder. A block of up to 64 KiB is parsed
+ * by the level-tuned parser in text_lz.h, with its hash table in e->tstage
+ * (320 KiB of scratch that is free whenever an LZ candidate is built: trial
+ * planes and the tile wrap use it, but never at the same time). Anything
+ * larger goes to LZ4_compress_default. Both write the same wire form -- plain
+ * LZ4 -- so no decoder or format change is involved, and the level is the only
+ * thing that picks the parse. */
+static uint32_t zpse_block_lz_encode(ZpseEncoder *e, const uint8_t *in,
+                                     uint32_t n, uint8_t *dst, uint32_t cap)
+{
+    if (n <= 65536u && n >= 16u && e->tstage != 0 && dst != e->tstage) {
+        return text_lz_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
+                              cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE,
+                              e->tstage,
+                              zpse_enc_speed(e->enc_flags &
+                                             (uint32_t)ZPSE_ENC_SPEED_MASK));
+    }
+    return zpse_lz4_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
+                           cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE);
+}
+
 static int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                               uint32_t in_crc, int is_last, uint32_t seq,
                               uint8_t *dst, uint32_t cap, uint32_t *total_out,
@@ -3386,14 +3408,7 @@ static int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     if (cap <= (uint32_t)ZPSE_BLOCK_HEADER_SIZE + ZPSE_LZ_MIN_PAYLOAD) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    if ((e->enc_flags & ZPSE_ENC_TEXT_LZ) && n <= 65536u) {
-        payload = text_lz_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
-                                 cap - ZPSE_BLOCK_HEADER_SIZE, e->cand,
-                                 (e->enc_flags & ZPSE_ENC_SPEED_MASK) >> ZPSE_ENC_SPEED_SHIFT);
-    } else {
-        payload = zpse_lz4_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
-                              cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE);
-    }
+    payload = zpse_block_lz_encode(e, in, n, dst, cap);
     if (payload == 0u) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
@@ -3437,8 +3452,7 @@ static int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     (void)tab;
     (void)hb;
     (void)lazy_max;
-    payload = zpse_lz4_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
-                              cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE);
+    payload = zpse_block_lz_encode(e, in, n, dst, cap);
     if (payload == 0u) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
@@ -4177,7 +4191,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * the canonical LZ4 form, and a block that pass cannot beat a verbatim
      * copy on goes RAW. No probe, no candidate list, no trial -- the point
      * is to spend the block's encode budget on one LZ parse. */
-    if ((e->enc_flags & (ZPSE_ENC_LZ_FAST | ZPSE_ENC_TEXT_LZ)) != 0u && e->lz != 0) {
+    if ((e->enc_flags & ZPSE_ENC_LZ_FAST) != 0u && e->lz != 0) {
         uint32_t f_crc = ((e->enc_flags & ZPSE_ENC_CHECKSUM) != 0u &&
                           n > (uint32_t)ZPSE_BLOCK_SHORT_MAX)
                              ? zpse_crc32c(in, n)
@@ -4192,8 +4206,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             f_total < (uint32_t)ZPSE_BLOCK_HEADER_SIZE + n) {
             /* The stream ships; fill its count word before the page shrink
              * (and any later wrap) reads the payload. */
-            if (!(e->enc_flags & ZPSE_ENC_TEXT_LZ) || n > 65536u)
-                zpse_block_lz_finish_count(out, f_total);
+            zpse_block_lz_finish_count(out, f_total);
             f_total = zpse_block_shrink_page(out, n, f_total);
             /* The writer's header carries ZPSE_B_LZ: invalidate. */
             zpse_block_hist_set(e, ZPSE_B_LZ, 0u, 1u);

@@ -88,21 +88,33 @@ static inline uint32_t tl_parse(const uint8_t *s, uint32_t n, uint8_t *dst,
     return (uint32_t)(p-dst)+tail;
 }
 
+/* One LZ4-block parse per level. Levels 5-7 share a single parse (the ladder's
+ * LZ screens, not the parser, are what separate them), and 8 and 9 each run a
+ * stronger parse as well and keep whichever stream is smaller, so a deeper
+ * level can never write more bytes than a shallower one -- a greedy parser is
+ * not monotone in its own search effort, so the ladder's ordering is made true
+ * by construction here rather than hoped for from the parameters.
+ *
+ * `t` is >= 320 KiB of scratch: the hash table (up to 256 KiB) followed by
+ * 64 KiB of staging for the stronger parse's output. */
+#define TL_TABLE_BYTES (4u << 16)
+#define TL_STAGE_BYTES (65536u)
+
 static uint32_t text_lz_encode(const uint8_t *s,uint32_t n,uint8_t *dst,
                                uint32_t cap,uint8_t *t,unsigned level)
 {
+    uint32_t base, strong, scap;
+    unsigned fill;
+
     if (cap<9) return 0;
-#define TL(w,b,k,f) return tl_parse(s,n,dst,cap,t,w,b,k,f)
-    switch (level) {
-    case 1: TL(7,12,6,0);
-    case 2: TL(6,13,4,0);
-    case 3: TL(6,14,3,0);
-    case 4: TL(6,14,2,0);
-    case 5: TL(5,15,2,1);
-    case 7: TL(5,16,1,1);
-    case 8: TL(5,16,1,2);
-    case 9: TL(5,16,1,3);
-    default: TL(5,15,1,0);
+    base = tl_parse(s,n,dst,cap,t,5,15,1,0);
+    if (level < 8u) return base;
+    fill = level >= 9u ? 3u : 2u;
+    scap = cap < TL_STAGE_BYTES ? cap : TL_STAGE_BYTES;
+    strong = tl_parse(s,n,t+TL_TABLE_BYTES,scap,t,5,16,1,(int)fill);
+    if (strong != 0u && (base == 0u || strong < base)) {
+        memcpy(dst, t+TL_TABLE_BYTES, strong);
+        return strong;
     }
-#undef TL
+    return base;
 }
