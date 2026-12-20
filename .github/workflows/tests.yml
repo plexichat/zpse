@@ -1,15 +1,15 @@
 # Everything the tree can prove about itself, on every push:
 #
-#  - every suite in tests/runners/run.sh (roundtrip, hostile, units,
-#    stride3, dense, decide, sizes) under gcc 15 and clang;
-#  - the parity/fuzz corpora in three builds each (runtime SIMD
-#    dispatch, -DZPSE_FORCE_SCALAR, -DZPSE_FORCE_TRIAL_SWAP), whose digests
-#    must match -- that is what proves the SIMD kernels are bit-exact
-#    replacements and that the encoder's candidate order cannot change a
-#    compressed byte;
-#  - a -Wpedantic -Werror build of the amalgamation, and a build of every
-#    translation unit on its own (the headers are meant to stand alone);
-#  - the same suites on Windows under MSYS2, since the codec has
+#  - one command, `bash tests/runners/run.sh`, under gcc 15 and clang: it runs
+#    every suite named in tests/suites.txt (the one home of that list), the
+#    strict -Wpedantic -Werror build of the amalgamation with and without
+#    -DZPSE_MT, the -DZPSE_MT and -DZPSE_AVX2_ABI_OK=0 twins, the parity/fuzz
+#    corpora in three builds each (runtime SIMD dispatch, -DZPSE_FORCE_SCALAR,
+#    -DZPSE_FORCE_TRIAL_SWAP) against the digest pinned in
+#    tests/parity.digest, and a CLI round-trip;
+#  - a build of every translation unit on its own (the headers are meant to
+#    stand alone);
+#  - the same command on Windows under MSYS2, since the codec has
 #    MSVC/MinGW-specific paths.
 name: tests
 
@@ -43,12 +43,10 @@ jobs:
             echo "::error::ZPSE_HOT must not be combined with a target attribute"
             exit 1
           fi
-      - name: Suites + SIMD/scalar/order parity
+      - name: One-command verify (strict build, every suite, parity digest)
+        # Suites, flags and the pinned digest all come from the tree, not from
+        # this file: tests/suites.txt and tests/parity.digest.
         run: CC=${{ matrix.cc }} bash tests/runners/run.sh
-      - name: Strict amalgamation build
-        run: ${{ matrix.cc }} -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -Iinclude src/zpse_unity.c -c -o /tmp/zpse.o
-      - name: Strict amalgamation build (ZPSE_MT)
-        run: ${{ matrix.cc }} -std=c11 -O2 -Wall -Wextra -Wpedantic -Werror -DZPSE_MT -pthread -Iinclude src/zpse_unity.c -c -o /tmp/zpse_mt.o
       - name: Every translation unit builds alone
         run: |
           set -e
@@ -105,5 +103,5 @@ jobs:
           msystem: MINGW64
           update: false
           install: mingw-w64-x86_64-gcc
-      - name: Suites + SIMD/scalar/order parity
+      - name: One-command verify (strict build, every suite, parity digest)
         run: CC=gcc bash tests/runners/run.sh

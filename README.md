@@ -552,13 +552,30 @@ cannot align a 32-byte stack slot for a by-value `__m256i`, so `hot.h` answers
 twin. `-DZPSE_AVX2_ABI_OK=0` builds the kernels out anywhere, which is how that
 configuration is tested on Linux.
 
-The suite is `tests/runners/run.sh`: parity, fuzz, sizes, levels, LZ, ASCII,
-frames, the page dictionary, the Huffman form, the parallel encoder, hostile
-inputs, fill prediction, page forms, FLAT7, and the column reference and
-corpus cases. The `parity` and `fuzz` suites are
-each built in default, forced-scalar and trial-swap modes and must print the
-same digest in all three. The benchmarks are all under
-`tests/benchmarks/`:
+The whole sweep is one command:
+
+```sh
+bash tests/runners/run.sh
+```
+
+It builds the amalgamation strictly (`-Wall -Wextra -Wpedantic -Werror`) with
+and without `-DZPSE_MT`, links every suite against that object and runs it,
+builds `test_parity` and `test_fuzz` in default, forced-scalar
+(`-DZPSE_FORCE_SCALAR`) and trial-swap (`-DZPSE_FORCE_TRIAL_SWAP`) modes and
+requires the same digest from all three, builds `test_parallel` with threads
+and `test_pageforms` with its AVX2 kernels compiled out and requires the same
+output as their default builds, and round-trips prose through the CLI. It
+prints one line per suite, one summary, and exits 0 only when every stage
+passed. `CC=clang` selects another compiler; `ZPSE_FRESH=1` rebuilds the
+cached unity objects instead of reusing them.
+
+The expected parity digest lives in `tests/parity.digest`, not in the runner,
+so an intended change to the wire format updates one value in the same commit
+and an accidental one fails loudly. The suite list lives in `tests/suites.txt`
+and nowhere else: the runner, the PowerShell twin (`tests/runners/run.ps1`)
+and the sanitizer harness (`tests/runners/run_asan.sh`) all read it, and the
+runner fails if `tests/suites/` holds a `test_*.c` the list does not name.
+The benchmarks are all under `tests/benchmarks/`:
 
 | script | table |
 | --- | --- |
