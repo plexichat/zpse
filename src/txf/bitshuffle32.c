@@ -6,7 +6,7 @@
 
 /* ------------------------------------------------------------------ */
 /* Architecture / dispatch plumbing.                                  */
-/* Mirrors S:\coding\zpse\src\vector.c:45-53 (target attributes) and    */
+/* Mirrors src/vector.c:45-53 (target attributes) and                */
 /* include/zpse/vector.h (capability bit layout). When integrating,    */
 /* define ZPSE_BS32_USE_ZPSE_CAPS and include zpse/vector.h so the      */
 /* codec's own cached CPUID result is used instead of this local one.  */
@@ -27,11 +27,9 @@
 #endif
 
 #if defined(__GNUC__) && BS32_X86 && !defined(_MSC_VER)
-#define BS32_TARGET_SSE2  __attribute__((target("sse2")))
 #define BS32_TARGET_SSSE3 __attribute__((target("ssse3")))
 #define BS32_TARGET_AVX2  __attribute__((target("avx2")))
 #else
-#define BS32_TARGET_SSE2
 #define BS32_TARGET_SSSE3
 #define BS32_TARGET_AVX2
 #endif
