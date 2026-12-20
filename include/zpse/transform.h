@@ -30,7 +30,7 @@ int zpse_transform_forward(const ZpseTransformMeta *meta, uint8_t seg_count,
  * plus 16 + 120 overlap tests at w = 16) are skipped. Everything cheap stays
  * -- width, the null checks, the seed requirement -- so a caller that got the
  * shape wrong still cannot write outside its planes. Internal to the encoder:
- * block.c's three staging sites are the only callers, and the result is
+ * block.c's three staging sites and f64fast.c are the only callers, and the result is
  * byte-for-byte what zpse_transform_forward produces for the same
  * arguments. */
 int zpse_transform_forward_planes(const ZpseTransformMeta *meta,

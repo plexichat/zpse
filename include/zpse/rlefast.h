@@ -3,9 +3,8 @@
 
 /* RLE fast path for run-structured small-integer sequences.
  *
- * This is a port of DTYPE1's measured prototype at
- *   C:\Users\dboyn\AppData\Local\Temp\opencode\dtype1\bench_proto.c
- *   (enc_rle / dec_rle, "run-length prototype for small-integer sequences").
+ * This is a port of DTYPE1's measured prototype (enc_rle / dec_rle,
+ * "run-length prototype for small-integer sequences").
  * The prototype measured, on 8 MiB of generated small-integer data in memory
  * (single core, best-of-7), relative to the normal encoder:
  *

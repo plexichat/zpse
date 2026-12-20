@@ -95,7 +95,7 @@ int zpse_frame_index_validate(const ZpseFrameHeader *fh, const uint8_t *idx,
                               const uint32_t *offsets, const uint32_t *sizes);
 
 /* Decode exactly one block of a frame, using its FrameIndex. `output`
- * must hold that block's uncompressed size (at most 64 KiB); the frame
+ * must hold that block's uncompressed size (at most ZPSE_MAX_BLOCK_SIZE); the frame
  * header's nominal_block_size bounds it, and the block's own header is
  * checked against the index entry. Random access is the reason the format
  * keeps every block independent; this is the entry point that uses it.

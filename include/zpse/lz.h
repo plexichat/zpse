@@ -9,8 +9,8 @@
  *   u32 command_count        number of LZ4 sequences in the block
  *   raw LZ4 block            LZ4_compress_default output
  *
- * LZ4's 2-byte distances give a 64 KiB window by definition, which is
- * exactly the block cap, so nothing here reads across a block boundary.
+ * LZ4's 2-byte distances give a 64 KiB window by definition, inside the
+ * 256 KiB block cap, so nothing here reads across a block boundary.
  * The old fast and hexadecimal selectors are gone: there is one codec and
  * one payload form. See src/lz4block.c. */
 
@@ -23,8 +23,8 @@
  * match bounds used by the block-layer screens stay live here; the old
  * table and hash-width sizing constants are legacy and unused. The two
  * hash-bit values below remain only as inert arguments at the old LZ pass
- * call sites (src/block.c); ZPSE_LZ_LAZY_MAX still bounds lazy-window
- * trial encodes on short blocks. */
+ * call sites (src/block.c), and ZPSE_LZ_LAZY_MAX is inert too: the lazy
+ * window went with the old finder, and the block layer casts it to void. */
 #define ZPSE_LZ_HASH_BITS       13u
 #define ZPSE_LZ_HASH_BITS_WIDE  14u
 

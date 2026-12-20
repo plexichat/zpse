@@ -246,12 +246,12 @@
  *                              cheap prescreen that tries only the three
  *                              uniform predictors (CONST_ZERO,
  *                              LANE_PREVIOUS, STRIDE_1). ASCII gate on every
- *                              block, no match finder.
+ *                              block, no LZ candidate.
  *  2                          full nine-predictor prescreen, two trials, no
- *                              match finder
- *  3  ZPSE_ENC_SPEED_FASTER   the same prescreen, three trials, no match
- *                              finder
- *  4                          four trials, still no match finder
+ *                              LZ candidate
+ *  3  ZPSE_ENC_SPEED_FASTER   the same prescreen, three trials, no LZ
+ *                              candidate
+ *  4                          four trials, still no LZ candidate
  *  5  ZPSE_ENC_SPEED_BALANCED price the planes of every candidate at every
  *                              plane, keep those within a margin of the best,
  *                              and encode each survivor in full -- except on
@@ -260,11 +260,10 @@
  *                              the rest dropped (see ZPSE_TIE_*, and the
  *                              tie_field column of the ladder). Also offer
  *                              the intra-block LZ form as one more candidate:
- *                              the match finder is a full pass at roughly a
- *                              quarter of the tile encoder's rate, so a sample
- *                              of the block is coded first and the pass is
- *                              paid for only when the shared screen shows the
- *                              form winning.
+ *                              it is one LZ4_compress_default call behind a
+ *                              shared screen that samples the block first, so
+ *                              the call is paid for only when the screen
+ *                              shows the form winning.
  *  6                          the same LZ screen and decode bill as 5
  *  7                          the same LZ screen and decode bill as 5
  *  8                          the same LZ screen and bill; the field cut is
@@ -306,7 +305,7 @@
  * old, pre-LZ4 ladder. Back then level 6 was a superset of level 5's trade
  * rather than a step away from it: the screen margin went from 1.25x to
  * 1.1875x and the decode bill from 8 to 6 bytes per command, and neither could
- * refuse a block BALANCED would have taken -- a stream the finder offers can
+ * refuse a block BALANCED would have taken -- a stream the LZ pass offers can
  * only be kept when it is smaller, and a bill that accepts shorter runs only
  * admits more of them. Measured over Silesia (202 MiB of real data, one pinned
  * core, `tests/benchmarks/silesia.sh`): 113,246,135 packed bytes at level 5
@@ -314,9 +313,9 @@
  * (315 against 296 MB/s on the prose pair).
  *
  * The two knobs were not equal in cost, which is what row 6 was built from:
- * raising the bill alone was free -- it only filtered streams the match-finder
- * pass had already produced, so it could not add a pass -- while the margin
- * cost one, because it offered the finder more blocks. The default took the
+ * raising the bill alone was free -- it only filtered streams the LZ pass had
+ * already produced, so it could not add a pass -- while the margin cost one,
+ * because it offered the LZ pass more blocks. The default took the
  * free knob and left the paid one to level 7; level 5 stayed as the cheapest
  * rung for a caller who wanted its exact trade.
  *
@@ -327,7 +326,7 @@
 
 /* Extract the level number (1-9) from the options field, normalising the
  * empty field to the default level. The encoder still has a few tier tests --
- * "at least 5 prices every plane", "at least 5 runs the match finder",
+ * "at least 5 prices every plane", "at least 5 offers the LZ form",
  * "at most 1 screens three predictors" -- so a raw zero would put the default
  * encoder on the cheap side of all of them, which is how the default level
  * silently became the most expensive-quality regression the size gate has
@@ -386,7 +385,7 @@ static inline uint32_t zpse_enc_speed(uint32_t enc_flags) {
 #ifndef ZPSE_PAGE_CAND_CAP
 #define ZPSE_PAGE_CAND_CAP 6u
 #endif
-/* Levels that run the match finder at all (5-9). */
+/* Levels that offer the LZ form at all (5-9). */
 #define ZPSE_ENC_SPEED_LZ_MIN 5u
 /* Levels whose segment prescreen is cut to the three uniform predictors (1
  * only). The prescreen is what half of FASTEST's encode is; every rung above

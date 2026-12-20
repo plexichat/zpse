@@ -1,4 +1,4 @@
-/* delta264.c -- ZPSE transform ID 21 (DELTA2_64), W = 8 bytes, B = 64.
+/* delta264.c -- ZPSE transform ID 13 (DELTA2_64), W = 8 bytes, B = 64.
  *
  * Forward, on the count = n/8 little-endian 64-bit words of the input:
  *

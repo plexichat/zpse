@@ -9,7 +9,7 @@
  * here is still "no case may grow" and this suite is what holds the trade
  * honest.
  *
- * tests/clen_corpus.c prints each case's compressed length so two builds
+ * tests/corpus/corpus_gen.h prints each case's compressed length so two builds
  * can be diffed; that catches a change only when someone runs the diff.
  * This suite pins the same 768 cases (3 seeds x 16 kinds x 16 sizes, from
  * the shared corpus in tests/corpus_gen.h) and fails when one gets

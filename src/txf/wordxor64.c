@@ -1,4 +1,4 @@
-/* ZPSE transform extension -- ID 19, WORD_XOR_64, W=8, B=64.
+/* ZPSE transform extension -- ID 14, WORD_XOR_64, W=8, B=64.
  *
  * Scalar C is normative. SSE2 and AVX2 paths are runtime-dispatched and must
  * produce byte-identical output. All loads/stores are explicit little-endian

@@ -6,7 +6,8 @@
  *
  * Both arenas open with a 4 KiB (0x01000) control block at base 0x00000.
  * The block-sized staging regions are 0x50000 (320 KiB) each: a 256 KiB
- * block plus the 64-byte-per-plane skew a 16-wide interleave needs.
+ * block plus the 64-byte-per-plane skew a 16-wide interleave needs, and
+ * the 63 KiB left over is slack no stream depends on.
  * The gaps between named regions are only padding, never part of a stream. */
 
 #include <stddef.h>

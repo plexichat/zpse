@@ -15,7 +15,7 @@
  * answer to that, it costs one pass on each side, and it composes with any LZ
  * form because it wraps the stream rather than replacing it.
  *
- * What it is NOT is a replacement for the match finder. It runs on the bytes
+ * What it is NOT is a replacement for the LZ form. It runs on the bytes
  * an LZ form already wrote, so it can only ever take a block the LZ form
  * already won; a block whose tile stream beat LZ stays a tile stream.
  *
@@ -130,7 +130,7 @@
 #define ZPSE_HUF_MIN_PAYLOAD (ZPSE_HUF_HDR + ZPSE_HUF_STREAMS)
 /* Smallest wrapped payload worth coding. */
 #define ZPSE_HUF_MIN_INNER   64u
-/* Largest wrapped payload. The decoder unpacks into the arena's 64 KiB LZ
+/* Largest wrapped payload. The decoder unpacks into the arena's 320 KiB LZ
  * buffer (ZPSE_D_OFF_LZBUF), so a payload that does not fit there cannot be
  * wrapped; a 64 KiB block's LZ payload is only below this when the block
  * compressed at all, which is the case the form is for. */

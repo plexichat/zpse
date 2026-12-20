@@ -2,8 +2,10 @@
 #define ZPSE_API_H
 
 /* High-level one-shot API. Contexts borrow caller-owned arenas
- * (384 KiB decode / 464 KiB encode, 64-B aligned). No allocation,
- * no threads, no I/O inside. */
+ * (ZPSE_DEC_ARENA_SIZE / ZPSE_ENC_ARENA_SIZE: 1 MiB / 1344 KiB, 64-B
+ * aligned). The block calls allocate nothing and start no thread; the
+ * frame calls may grow scratch on the whole-frame paths (see mrd.c,
+ * f64fast.c, txf/bsm1.c). No I/O inside. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -35,7 +37,7 @@ int zpse_compress_block(const uint8_t *in, uint32_t n,
  * block with the CRC32-C of its decoded bytes, which every decoder here
  * then verifies. The effort level trades compressed size for encode time:
  * The default is level 6 (ZPSE_ENC_SPEED_L6), levels 1-4 buy
- * trials one at a time and never run the match finder, and levels 5-9 also
+ * trials one at a time and offer no LZ candidate, and levels 5-9 also
  * offer the intra-block LZ4 form as one more candidate -- one screen and one
  * decode bill shared by the whole tier, since LZ4 writes the same stream at
  * every level. The deep rungs differ only in their sweep trial cap and
@@ -104,7 +106,8 @@ int zpse_compress_frame_indexed(const uint8_t *in, size_t n,
                                 void *enc_arena);
 
 /* Decode one block of an indexed frame without touching the others.
- * `output` must hold one block (at most nominal_block_size, 64 KiB). */
+ * `output` must hold one block (at most nominal_block_size; the format
+ * allows up to ZPSE_MAX_BLOCK_SIZE, 256 KiB). */
 int zpse_seek_frame(const uint8_t *in, size_t in_len, uint32_t block_index,
                     uint8_t *output, uint32_t out_cap, uint32_t *out_len_out,
                     void *dec_arena);
