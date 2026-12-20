@@ -340,7 +340,6 @@ static uint32_t zpse_block_shrink_page(uint8_t *out, uint32_t n,
                                        uint32_t total)
 {
     ZpseBlockHeader h;
-    uint8_t sh[ZPSE_BLOCK_HEADER_SIZE_SHORT];
     uint32_t payload;
 
     if (n > (uint32_t)ZPSE_BLOCK_SHORT_MAX ||
@@ -365,10 +364,9 @@ static uint32_t zpse_block_shrink_page(uint8_t *out, uint32_t n,
         return total;
     }
     h.compressed_block_size = payload + (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
-    zpse_block_header_serialize_short(sh, &h);
     memmove(out + ZPSE_BLOCK_HEADER_SIZE_SHORT, out + ZPSE_BLOCK_HEADER_SIZE,
             payload);
-    memcpy(out, sh, sizeof sh);
+    zpse_block_header_serialize_short(out, &h);
     return payload + (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
 }
 
@@ -396,7 +394,7 @@ int zpse_block_probe(const uint8_t *in, uint32_t in_len,
             in[9] != 0u) {
             return ZPSE_BAD_HEADER;
         }
-        if ((uint32_t)(zpse_crc32c(in, 14) & UINT32_C(0xFFFF)) !=
+        if ((uint32_t)(zpse_crc32c_hdr14(in) & UINT32_C(0xFFFF)) !=
             (uint32_t)zpse_load_u16le(in + 14)) {
             return ZPSE_BAD_HEADER_CRC;
         }
@@ -6313,7 +6311,8 @@ lz_final_done:
      * winner -- `out` in direct_out mode, e->best otherwise. best_idx = 15 is
      * the sentinel the other non-candidate forms use. */
     if (text_eligible && have_best &&
-        text_total + best_total / 32u + 1u <= best_total &&
+        /* TEXT is already short. Compare against the final page size. */
+        text_total + (n <= ZPSE_BLOCK_SHORT_MAX ? 16u : 0u) < best_total &&
         text_total <= out_cap) {
         uint32_t tt = zpse_block_write_text(e, in, n, seq, is_last,
                                             e->cand,

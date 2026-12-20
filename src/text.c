@@ -8,9 +8,9 @@
 #include "zpse/vector.h"  /* ZPSE_CPU_CAPS_FAST, ZPSE_CPU_AVX2 */
 
 /* Non-temporal decode stores need a sfence to make them visible, so below
- * this output length the fence costs more than the RFO it avoids. Typical
- * cache-resident blocks take the ordinary write-back path. */
-#define ZPSE_TEXT_NT_MIN 4096u
+ * this output length prefer cacheable writes. In particular a page fault
+ * normally consumes the reconstructed 4 KiB immediately. */
+#define ZPSE_TEXT_NT_MIN 65536u
 
 /* Internal entry point used by block.c after its ASCII gate has already
  * scanned the input. Byte-identical to zpse_text_encode on eligible input but
@@ -87,19 +87,14 @@ uint32_t zpse_text_encode_ascii(const uint8_t *in, uint32_t n, uint8_t *dst,
 #endif
 
 #if ZPSE_TEXT_HAVE_BMI2
-/* Asked once per process; the answer cannot change while it runs. */
+/* The compiler runtime already caches the feature bits. */
 static int text_bmi2(void)
 {
-    static int cached = -1;
-
-    if (cached < 0) {
 #if defined(__GNUC__) || defined(__clang__)
-        cached = __builtin_cpu_supports("bmi2") ? 1 : 0;
+    return __builtin_cpu_supports("bmi2") != 0;
 #else
-        cached = 0;
+    return 0;
 #endif
-    }
-    return cached;
 }
 #endif
 
@@ -160,6 +155,18 @@ static int text_all_ascii(const uint8_t *p, uint32_t n)
     uint32_t i = 0u;
     const uint64_t hi = UINT64_C(0x8080808080808080);
 
+#if ZPSE_TEXT_HAVE_SSE2
+    for (; n - i >= 64u; i += 64u) {
+        const uint8_t *q = p + i;
+        __m128i a = _mm_loadu_si128((const __m128i *)(const void *)q);
+        __m128i b = _mm_loadu_si128((const __m128i *)(const void *)(q + 16));
+        __m128i c = _mm_loadu_si128((const __m128i *)(const void *)(q + 32));
+        __m128i d = _mm_loadu_si128((const __m128i *)(const void *)(q + 48));
+        if (_mm_movemask_epi8(_mm_or_si128(_mm_or_si128(a, b),
+                                           _mm_or_si128(c, d))))
+            return 0;
+    }
+#else
     for (; i + 64u <= n; i += 64u) {
         uint64_t a, b, c, d, e, f, g, h;
 
@@ -179,7 +186,8 @@ static int text_all_ascii(const uint8_t *p, uint32_t n)
             }
         }
     }
-    for (; i + 8u <= n; i += 8u) {
+#endif
+    for (; n - i >= 8u; i += 8u) {
         uint64_t w;
 
         memcpy(&w, p + i, 8u);
@@ -315,14 +323,10 @@ static ZPSE_TEXT_BMI2_TARGET uint32_t text_pack_bmi2(const uint8_t *in,
 static ZPSE_TEXT_AVX2_TARGET uint32_t text_pack_avx2(const uint8_t *in,
                                                       uint32_t n, uint8_t *out)
 {
-    const __m256i zc0 = _mm256_set1_epi64x(INT64_C(0x000000000000007F));
-    const __m256i zc1 = _mm256_set1_epi64x(INT64_C(0x0000000000007F00));
-    const __m256i zc2 = _mm256_set1_epi64x(INT64_C(0x00000000007F0000));
-    const __m256i zc3 = _mm256_set1_epi64x(INT64_C(0x000000007F000000));
-    const __m256i zc4 = _mm256_set1_epi64x(INT64_C(0x0000007F00000000));
-    const __m256i zc5 = _mm256_set1_epi64x(INT64_C(0x00007F0000000000));
-    const __m256i zc6 = _mm256_set1_epi64x(INT64_C(0x007F000000000000));
-    const __m256i zc7 = _mm256_set1_epi64x(INT64_C(0x7F00000000000000));
+    /* Unsigned weights times signed ASCII: pairs fit in 14 bits. */
+    const __m256i pairs = _mm256_set1_epi16(-32767); /* 01 80 */
+    const __m256i quads = _mm256_set1_epi32(0x40000001);
+    const __m256i low = _mm256_set1_epi64x(0x0fffffff);
     const __m128i zmask = _mm_loadu_si128(
         (const __m128i *)(const void *)ztext_shuf_compact);
     const __m256i zshuf = _mm256_broadcastsi128_si256(zmask);
@@ -336,7 +340,10 @@ static ZPSE_TEXT_AVX2_TARGET uint32_t text_pack_avx2(const uint8_t *in,
 
         __m128i hi;
 
-        ZPSE_TEXT_COMPACT8_256(w);
+        w = _mm256_maddubs_epi16(pairs, w);
+        w = _mm256_madd_epi16(w, quads);
+        w = _mm256_or_si256(_mm256_and_si256(w, low),
+                            _mm256_andnot_si256(low, _mm256_srli_epi64(w, 4)));
         w = _mm256_shuffle_epi8(w, zshuf);
         /* Each 128-bit lane now holds 14 payload bytes and two zero holes.
          * The two stores splice them into 28 contiguous bytes: the low lane
@@ -344,7 +351,7 @@ static ZPSE_TEXT_AVX2_TARGET uint32_t text_pack_avx2(const uint8_t *in,
          * the low lane's holes. Each store spills 2 spare bytes at p+14 and
          * p+28 respectively; the strict `<` loop guarantees a following group
          * overwrites them. */
-        _mm256_storeu_si256((__m256i *)(void *)(out + p), w);
+        _mm_storeu_si128((__m128i *)(void *)(out + p), _mm256_castsi256_si128(w));
         hi = _mm256_extracti128_si256(w, 1);
         _mm_storeu_si128((__m128i *)(void *)(out + p + 14u), hi);
         p += 28u;
@@ -669,27 +676,28 @@ static ZPSE_TEXT_AVX2_TARGET int text_unpack_avx2(const uint8_t *in,
     uint32_t rest = n - groups * 8u;
     uint32_t g = 0u, p = 0u;
 
-    while (g + 8u <= groups && p + 56u < in_len) {
-        __m128i r;
-
-        ZPSE_TEXT_UNPACK8_AVX2(in + p, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)g * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p +  7u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 1u) * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p + 14u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 2u) * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p + 21u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 3u) * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p + 28u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 4u) * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p + 35u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 5u) * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p + 42u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 6u) * 8u), r);
-        ZPSE_TEXT_UNPACK8_AVX2(in + p + 49u, r);
-        _mm_storel_epi64((__m128i *)(void *)(out + (size_t)(g + 7u) * 8u), r);
-        g += 8u;
-        p += 56u;
+    /* Each half holds two packed groups. Shift each 16-bit window
+     * left by 8 minus the bit offset, then take bits 8..14. */
+    const __m256i pos = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+        0,1, 0,1, 1,2, 2,3, 3,4, 4,5, 5,6, 6,7));
+    const __m256i pos2 = _mm256_add_epi8(pos, _mm256_set1_epi8(7));
+    const __m256i scale = _mm256_broadcastsi128_si256(
+        _mm_setr_epi16(256,2,4,8,16,32,64,128));
+    const __m256i mask = _mm256_set1_epi16(127);
+    while (groups - g >= 4u && in_len - p >= 30u) {
+        const uint8_t *q = in + p;
+        __m256i x = _mm256_inserti128_si256(_mm256_castsi128_si256(
+            _mm_loadu_si128((const __m128i *)(const void *)q)),
+            _mm_loadu_si128((const __m128i *)(const void *)(q + 14)), 1);
+        __m256i a = _mm256_shuffle_epi8(x, pos);
+        __m256i b = _mm256_shuffle_epi8(x, pos2);
+        a = _mm256_srli_epi16(_mm256_mullo_epi16(a, scale), 8);
+        b = _mm256_srli_epi16(_mm256_mullo_epi16(b, scale), 8);
+        x = _mm256_packus_epi16(_mm256_and_si256(a, mask),
+                                _mm256_and_si256(b, mask));
+        _mm256_storeu_si256((__m256i *)(void *)(out + (size_t)g * 8u), x);
+        g += 4u;
+        p += 28u;
     }
     for (; g < groups; g++) {
         uint64_t v, w;

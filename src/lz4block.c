@@ -60,6 +60,14 @@ uint32_t zpse_lz_cmd_count(const uint8_t *payload, uint32_t len)
         uint8_t tok = *p++;
 
         ll = (uint32_t)tok >> 4;
+        /* Neither length extends. At most 14 literals and two offset
+         * bytes precede the next token. Leave the tail to the exact walk. */
+        if ((size_t)(end - p) >= 22u &&
+            ((ll != 15u) & ((tok & 15u) != 15u))) {
+            p += ll + 2u;
+            cmds++;
+            continue;
+        }
         if (ll == 15u) {
             uint8_t b;
             do {
