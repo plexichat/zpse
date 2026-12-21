@@ -38,7 +38,12 @@
 
 int zpse_bsm1_encode(const uint8_t *in, uint32_t n, uint8_t *out,
                      uint32_t cap, uint32_t *olen);
+/* `stage` is caller scratch of at least the header's chunk size (64 KiB at
+ * most, 32 KiB for every stream this encoder writes). Decode decompresses
+ * into `output` and inverts one chunk at a time through `stage`, so it holds
+ * no buffer of its own and has no state between calls. */
 int zpse_bsm1_decode(const uint8_t *in, size_t in_len, uint8_t *output,
-                     size_t out_cap, size_t *out_len);
+                     size_t out_cap, size_t *out_len, uint8_t *stage,
+                     size_t stage_cap);
 
 #endif /* ZPSE_BSM1_H */

@@ -734,8 +734,8 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         return ZPSE_OK;
     }
     /* BSM1 is the whole-frame BITSHUFFLE_16 + LZ4 form. Its decoder writes the
-     * inverse straight into the caller's buffer, so no decoder arena is needed
-     * on this path at all. */
+     * inverse straight into the caller's buffer, so it needs no decoder context
+     * at all -- only one chunk of the decoder arena as the in-place stage. */
     if (api_is_bsm1(in, in_len)) {
         int rc_bsm;
         size_t got = 0u;
@@ -743,7 +743,9 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len > (size_t)UINT32_MAX) {
             return ZPSE_TRUNCATED;
         }
-        rc_bsm = zpse_bsm1_decode(in, in_len, output, out_cap, &got);
+        rc_bsm = zpse_bsm1_decode(in, in_len, output, out_cap, &got,
+                                  (uint8_t *)dec_arena + ZPSE_D_OFF_LZBUF,
+                                  (size_t)ZPSE_D_SZ_LZBUF);
         if (rc_bsm == ZPSE_BSM1_BAD_HEADER) {
             return ZPSE_BAD_HEADER;
         }
