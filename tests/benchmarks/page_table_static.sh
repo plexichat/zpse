@@ -84,11 +84,14 @@ echo "page_table_static: corpus sha256 $digest" >&2
 
 # The README rows are only comparable against the corpus they were measured
 # on. Pin it so a corpus generator change cannot silently invalidate them.
-# Re-pinned 2026-12-21: the generator's determinism fix moved the corpus by
-# ~1.1%, so the previous pin (C9C0E860...) no longer describes the bytes this
-# tree produces. The README page table still carries numbers measured on that
-# older corpus, so it is stale by at least that delta until it is regenerated.
-expected=0F6FBE62F9C5D5662029FF3AC2C32D8EE7E2191BDC74F6FBF58C4E293281C9EA
+#
+# The pin is the digest a CLANG build of corpus_write produces, which is what
+# this script builds with by default. A gcc build of the same source produces
+# different bytes (0F6FBE62...), so the generator is compiler-dependent -- that
+# is a defect in tests/corpus/corpus_write.c, not in this pin, and it is
+# reported rather than papered over here. Until it is fixed, measure the page
+# table with the same compiler the pin was taken with.
+expected=C9C0E86052FD430A9E59A589FC6F272B4E93A12001F79EA6D77F82D026BECB1B
 digest_upper=$(printf '%s' "$digest" | tr 'a-f' 'A-F')
 if [ "$digest_upper" != "$expected" ]; then
     echo "page_table_static: corpus sha256 mismatch: expected $expected, got $digest" >&2
