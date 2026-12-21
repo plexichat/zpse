@@ -82,7 +82,7 @@ static int make_dir(const char *path)
 {
     char buf[1024];
     size_t n = strlen(path);
-    size_t i;
+    size_t i, start = 1;
     struct stat st;
 
     if (n == 0) {
@@ -94,7 +94,19 @@ static int make_dir(const char *path)
         return 2;
     }
     memcpy(buf, path, n + 1);
-    for (i = 1; i <= n; i++) {
+    /* A UNC path names a server and a share before any directory, and neither
+     * "\\server" nor "\\server\share" is a directory that can be created: the
+     * walk starts below the share. */
+    if (n >= 2 && (path[0] == '/' || path[0] == '\\') &&
+        (path[1] == '/' || path[1] == '\\')) {
+        size_t seps = 0;
+
+        for (i = 2; i < n && seps < 2; i++) {
+            if (path[i] == '/' || path[i] == '\\') seps++;
+        }
+        start = i;
+    }
+    for (i = start; i <= n; i++) {
         char sep = buf[i];
 
         if (sep != '/' && sep != '\\' && sep != '\0') continue;
@@ -874,6 +886,12 @@ static void page_json_arena(uint8_t *o, size_t n, uint32_t page, uint32_t *s)
         const char *k = keys[r % (sizeof keys / sizeof keys[0])];
         const char *v = vals[(r >> 8) % (sizeof vals / sizeof vals[0])];
 
+        /* The record is 48 bytes and the fields below do not fill it: a key
+         * shorter than eight bytes leaves its tail, and a value shorter than
+         * eight leaves the rest of the last lane. Zero the record first, or
+         * those bytes are whatever the page buffer held and the corpus stops
+         * being reproducible from a checkout. */
+        memset(o + i, 0, 48u);
         put32(o + i, 2u);                    /* array length */
         put64(o + i + 8u, 0x00007F0000000000ull | (r & 0xFFFFF000u));
         put64(o + i + 16u, 0x00007F0000000000ull | ((r >> 8) & 0xFFFFF000u));
