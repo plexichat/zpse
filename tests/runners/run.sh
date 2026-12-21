@@ -147,8 +147,17 @@ cli_ok=1
 suites_total=0
 suites_pass=0
 suites_fail=0
+failed_suites=""
 
 verdict() { if [ "$1" -eq 1 ]; then echo PASS; else echo FAIL; fi; }
+
+# gh_summary <line>: append to the GitHub Actions step summary when this runs
+# inside one, so a red job says why in the job page instead of making the next
+# person open a log. A no-op everywhere else.
+gh_summary() {
+    [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+    echo "$1" >>"$GITHUB_STEP_SUMMARY"
+}
 
 # is_stale <object>: true when the object is missing, or when any unit or
 # header is newer than it, so the cache never serves a stale object.
@@ -226,6 +235,9 @@ for path in tests/suites/test_*.c; do
     esac
 done
 if [ "$drift" -ne 0 ]; then
+    gh_summary "## zpse sweep: FAIL"
+    gh_summary ""
+    gh_summary "tests/suites.txt and tests/suites/ disagree; see the job log."
     echo "FAILURES PRESENT"
     exit 1
 fi
@@ -240,6 +252,9 @@ obj_swap="$work/unity.swap.o"
 obj_noavx="$work/unity.noavx.o"
 if ! ensure_object "$obj_def" "strict build (default)" $std $strict $inc; then
     strict_ok=0
+    gh_summary "## zpse sweep: FAIL"
+    gh_summary ""
+    gh_summary "The amalgamation does not build strictly; nothing below can be trusted."
     echo "FAILURES PRESENT"
     echo "the amalgamation does not build strictly; nothing below can be trusted"
     exit 1
@@ -275,6 +290,7 @@ while read -r name _ || [ -n "${name:-}" ]; do
         echo "FAIL $name (exit $rc, $((SECONDS - t0))s)"
         tail -n 40 "$work/$name.log" 2>/dev/null | sed 's/^/     /'
         suites_fail=$((suites_fail + 1))
+        failed_suites="$failed_suites $name"
         fail=1
     fi
 done <"$suites_txt"
@@ -353,8 +369,18 @@ done
 
 got_digest="$(sed -n 's/^DIGEST //p' "$work/test_parity.def.log" 2>/dev/null | tail -n 1)"
 if [ "$got_digest" != "$DIGEST_PINNED" ]; then
-    echo "FAIL test_parity: digest '${got_digest:-none}' is not the pinned $DIGEST_PINNED"
+    echo "FAIL test_parity: the pinned digest is $DIGEST_PINNED, this tree prints:"
+    for mode in def scalar swap; do
+        d="$(sed -n 's/^DIGEST //p' "$work/test_parity.$mode.log" 2>/dev/null | tail -n 1)"
+        mark=""
+        [ "$d" = "$DIGEST_PINNED" ] || mark="   <- moved"
+        echo "     $mode ${d:-none}$mark"
+    done
+    echo "     A format change is one line in tests/parity.digest, in the commit"
+    echo "     that causes it. One mode marked and the others not is drift"
+    echo "     between the builds, not a format change."
     digest_ok=0
+    failed_suites="$failed_suites test_parity"
     fail=1
 else
     echo "ok   test_parity: digest $got_digest is the pinned value"
@@ -469,5 +495,30 @@ if [ "$fail" -eq 0 ]; then
 else
     printf '%-26s %s\n' "work dir" "$work"
     echo "FAILURES PRESENT"
+fi
+# The same verdict in the job page, with the failing suites' own output, so a
+# red CI run is readable without opening the log.
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    if [ "$fail" -eq 0 ]; then
+        gh_summary "## zpse sweep: PASS"
+    else
+        gh_summary "## zpse sweep: FAIL"
+    fi
+    gh_summary ""
+    gh_summary "| stage | result |"
+    gh_summary "| --- | --- |"
+    gh_summary "| strict build (default) | $(verdict "$strict_ok") |"
+    gh_summary "| strict build (-DZPSE_MT) | $(verdict "$mt_ok") |"
+    gh_summary "| suites | $suites_pass/$suites_total passed, $suites_fail failed |"
+    gh_summary "| parity digest | $(verdict "$digest_ok") ${got_digest:-none} (pinned $DIGEST_PINNED) |"
+    gh_summary "| twin builds | $(verdict "$twins_ok") |"
+    gh_summary "| CLI smoke | $(verdict "$cli_ok") |"
+    for name in $failed_suites; do
+        gh_summary ""
+        gh_summary "### $name"
+        gh_summary '```'
+        tail -n 40 "$work/$name.log" 2>/dev/null >>"$GITHUB_STEP_SUMMARY"
+        gh_summary '```'
+    done
 fi
 exit "$fail"
