@@ -32,6 +32,24 @@
 #define ZPSE_BS16_HAVE_X86 0
 #endif
 
+/* The AVX2 kernels hold more 256-bit values live than the register file can
+ * take, so the compiler spills them to the frame with vmovdqa -- which
+ * requires a 32-byte-aligned stack slot. gcc on Windows cannot form one
+ * (include/zpse/hot.h answers ZPSE_AVX2_ABI_OK 0 for the same reason: the
+ * target has no 32-byte stack guarantee, and no C spelling asks for one), so
+ * the spill faults when the frame lands 16-mod-32. The AVX2 arms are
+ * therefore not dispatched there: the SSSE3 and SSE2 twins run instead and
+ * produce the same bytes, with the scalar path as the oracle.
+ *
+ * -DZPSE_BS16_ALLOW_AVX2_STACK32=1 overrides it for a host whose compiler
+ * does align the slot (clang and MSVC on this tree do). */
+#if defined(__GNUC__) && !defined(__clang__) && defined(_WIN32) && \
+    !defined(ZPSE_BS16_ALLOW_AVX2_STACK32)
+#define ZPSE_BS16_AVX2_STACK32 0
+#else
+#define ZPSE_BS16_AVX2_STACK32 1
+#endif
+
 #if ZPSE_BS16_HAVE_X86
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -111,6 +129,12 @@ uint32_t zpse_bs16_cpu_caps(void)
 #endif
 #else
     caps = 0;
+#endif
+#if !ZPSE_BS16_AVX2_STACK32
+    /* See ZPSE_BS16_AVX2_STACK32: the kernels this bit selects fault on a
+     * compiler that cannot align their spill slot, so they are never
+     * reached here. SSSE3 still covers the forward transpose. */
+    caps &= ~4u;
 #endif
 #if !defined(_MSC_VER)
     atomic_store_explicit(&cached, caps, memory_order_relaxed);
