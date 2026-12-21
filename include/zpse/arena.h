@@ -102,20 +102,20 @@
 /* Page-mode encoder, for blocks of at most ZPSE_BLOCK_SHORT_MAX. Every
  * region a src/block.c budget can reach keeps its 64 KiB floor (blk_budget
  * ignores the physical size for n <= 64 KiB, but the encoders are handed
- * that budget as their cap), and tstage keeps the 256 KiB the text-LZ hash
- * table memsets whatever the block size. That pair is the whole of why this
- * family is 508 KiB and not 24. Measured high-water for a 4096-byte block:
- * 269,626 B. */
-#define ZPSE_ENC_PAGE_ARENA_SIZE (0x7C100u) /* 508 KiB, was 1328 KiB */
+ * that budget as their cap), and tstage keeps its full 320 KiB: text_lz.h
+ * needs TL_TABLE_BYTES (256 KiB) of hash table followed by TL_STAGE_BYTES
+ * (64 KiB) of staging for the level-8/9 stronger parse, whatever the block
+ * size. That is the whole of why this family is 560 KiB and not 24. */
+#define ZPSE_ENC_PAGE_ARENA_SIZE (0x8C0C0u) /* 560 KiB, was 1328 KiB */
 #define ZPSE_EP_OFF_INPUT   0x01000u
 #define ZPSE_EP_OFF_TSTAGE  0x11040u
-#define ZPSE_EP_OFF_CAND    0x51080u
-#define ZPSE_EP_OFF_BEST    0x610C0u
-#define ZPSE_EP_OFF_COMB    0x71100u
-#define ZPSE_EP_OFF_HIST    0x73100u
-#define ZPSE_EP_OFF_LZ      0x74100u
+#define ZPSE_EP_OFF_CAND    0x61040u
+#define ZPSE_EP_OFF_BEST    0x71080u
+#define ZPSE_EP_OFF_COMB    0x810C0u
+#define ZPSE_EP_OFF_HIST    0x830C0u
+#define ZPSE_EP_OFF_LZ      0x840C0u
 #define ZPSE_EP_SZ_INPUT    0x10040u
-#define ZPSE_EP_SZ_TSTAGE   0x40040u
+#define ZPSE_EP_SZ_TSTAGE   0x50000u
 #define ZPSE_EP_SZ_CAND     0x10040u
 #define ZPSE_EP_SZ_BEST     0x10040u
 #define ZPSE_EP_SZ_COMB     0x02000u
