@@ -16,30 +16,50 @@
  * ratio x encode-best-MB/s, a single ratio-vs-speed number. A per-codec
  * summary (mean ratio, mean encode, mean decode across the run cases)
  * closes the table as the encode-vs-decode split summary.
+ * The competitors are the system runtimes, loaded by name (dlopen, or
+ * LoadLibraryA on Windows), so no -dev headers are needed anywhere. A
+ * runtime that fails to load is announced and skipped, never silently
+ * zeroed.
  *
- * The competitors are the system runtimes, loaded with dlopen, so no -dev
- * headers are needed anywhere. A runtime that fails to load is announced
- * and skipped, never silently zeroed.
+ * Two more tables close the run: `frontier` gives every case its own row
+ * with zpse's gap against zstd in percent, and a composite over the whole
+ * matrix (total bytes, not a mean of ratios). `list MANIFEST` is the
+ * file-shaped mode below -- whole files, one call per codec, which is where
+ * Silesia and real prose are measured.
  *
  * Build (Linux; libs on the usual paths):
  *   cc -std=c11 -O2 -DNDEBUG -Iinclude tests/benchmarks/bench_columnar.c \
  *     src/zpse_unity.c -ldl -o /tmp/benchcol
+ * Build (Windows/MinGW; libraries by name from PATH):
+ *   gcc -std=c11 -O2 -DNDEBUG -Iinclude tests/benchmarks/bench_columnar.c \
+ *     src/zpse_unity.c -o C:/tmp/benchcol.exe
  * Run:
  *   taskset -c 0 /tmp/benchcol [iters] [reps] [case|all] [codec|all] [blk_kb]
  *   taskset -c 0 /tmp/benchcol stats [case|all]   (-DZPSE_TRIAL_STATS)
+ *   taskset -c 0 /tmp/benchcol list MANIFEST [reps] [enc_flags] [blk_kb]
  * blk_kb is optional (16/32/64/128/256, default 64); the corpus stays
  * 4 MiB (block count scales), so older 4-arg invocations are unchanged.
- * .github/workflows/bench-columnar.yml runs exactly this on every push. */
+ * .github/workflows/bench-columnar.yml runs exactly this on every push;
+ * tests/benchmarks/frontier.sh drives both modes over the columnar matrix,
+ * Silesia and the repo's own prose, and writes one report. */
 #if !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
 #endif
-#include <dlfcn.h>
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+/* The rival runtimes are loaded by name on both platforms; Windows has no
+ * <dlfcn.h>, so the two calls this harness makes get a LoadLibrary shim
+ * (see plat_open/plat_sym). */
+#include <windows.h>
+#else
+#include <dlfcn.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 #if defined(__linux__)
 #include <sys/utsname.h>
 #endif
@@ -69,9 +89,19 @@ static unsigned char g_da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
 
 static double now_ns(void)
 {
+#if defined(_WIN32)
+    /* QueryPerformanceCounter is the monotonic clock here; scaled to
+     * nanoseconds so every formula below reads the same on both
+     * platforms. */
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 1e9 / (double)f.QuadPart;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1e9 + (double)ts.tv_nsec;
+#endif
 }
 
 static uint32_t g_rng;
@@ -531,37 +561,111 @@ static int br_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
     return p_BrotliDecoderDecompress(cn,in,&d,out)==1 && d==n ? 0 : -1;
 }
 
+/* ---- one runtime loader for both platforms -------------------------- *
+ * Try the library names a distribution or a Windows install actually uses,
+ * first hit wins. A miss is reported and skipped, never zeroed -- the same
+ * contract bench_vs.sh has for a missing tool. */
+#if defined(_WIN32)
+static void *plat_open(const char *const *names)
+{
+    int i;
+    for (i = 0; names[i]; i++) {
+        HMODULE h = LoadLibraryA(names[i]);
+        if (h) return (void *)h;
+    }
+    return NULL;
+}
+static void *plat_sym(void *h, const char *name)
+{
+    union { FARPROC f; void *v; } u;
+    u.f = GetProcAddress((HMODULE)h, name);
+    return u.v;
+}
+#else
+static void *plat_open(const char *const *names)
+{
+    int i;
+    for (i = 0; names[i]; i++) {
+        void *h = dlopen(names[i], RTLD_NOW);
+        if (h) return h;
+    }
+    return NULL;
+}
+static void *plat_sym(void *h, const char *name) { return dlsym(h, name); }
+#endif
+
+static const char *const zstd_lib[] = {
+#if defined(_WIN32)
+    "libzstd.dll", "zstd.dll",
+#else
+    "libzstd.so.1", "libzstd.so",
+#endif
+    NULL
+};
+static const char *const lz4_lib[] = {
+#if defined(_WIN32)
+    "liblz4.dll", "lz4.dll",
+#else
+    "liblz4.so.1", "liblz4.so",
+#endif
+    NULL
+};
+static const char *const zlib_lib[] = {
+#if defined(_WIN32)
+    "zlib1.dll", "libz-1.dll", "zlib.dll", "libz.dll",
+#else
+    "libz.so.1", "libz.so",
+#endif
+    NULL
+};
+static const char *const brotli_enc_lib[] = {
+#if defined(_WIN32)
+    "libbrotlienc.dll", "brotlienc.dll",
+#else
+    "libbrotlienc.so.1", "libbrotlienc.so",
+#endif
+    NULL
+};
+static const char *const brotli_dec_lib[] = {
+#if defined(_WIN32)
+    "libbrotlidec.dll", "brotlidec.dll",
+#else
+    "libbrotlidec.so.1", "libbrotlidec.so",
+#endif
+    NULL
+};
+
 static void load_all(void)
 {
-    h_zstd = dlopen("libzstd.so.1", RTLD_NOW);
+    h_zstd = plat_open(zstd_lib);
     if (h_zstd) {
-        p_ZSTD_compressBound = dlsym(h_zstd,"ZSTD_compressBound");
-        p_ZSTD_compress = dlsym(h_zstd,"ZSTD_compress");
-        p_ZSTD_decompress = dlsym(h_zstd,"ZSTD_decompress");
-        p_ZSTD_isError = dlsym(h_zstd,"ZSTD_isError");
-        p_ZSTD_versionString = dlsym(h_zstd,"ZSTD_versionString");
+        p_ZSTD_compressBound = plat_sym(h_zstd,"ZSTD_compressBound");
+        p_ZSTD_compress = plat_sym(h_zstd,"ZSTD_compress");
+        p_ZSTD_decompress = plat_sym(h_zstd,"ZSTD_decompress");
+        p_ZSTD_isError = plat_sym(h_zstd,"ZSTD_isError");
+        p_ZSTD_versionString = plat_sym(h_zstd,"ZSTD_versionString");
     }
-    h_lz4 = dlopen("liblz4.so.1", RTLD_NOW);
+    h_lz4 = plat_open(lz4_lib);
     if (h_lz4) {
-        p_LZ4_compress_default = dlsym(h_lz4,"LZ4_compress_default");
-        p_LZ4_compressBound = dlsym(h_lz4,"LZ4_compressBound");
-        p_LZ4_decompress_safe = dlsym(h_lz4,"LZ4_decompress_safe");
-        p_LZ4_versionString = dlsym(h_lz4,"LZ4_versionString");
+        p_LZ4_compress_default = plat_sym(h_lz4,"LZ4_compress_default");
+        p_LZ4_compressBound = plat_sym(h_lz4,"LZ4_compressBound");
+        p_LZ4_decompress_safe = plat_sym(h_lz4,"LZ4_decompress_safe");
+        p_LZ4_versionString = plat_sym(h_lz4,"LZ4_versionString");
     }
-    h_z = dlopen("libz.so.1", RTLD_NOW);
+    h_z = plat_open(zlib_lib);
     if (h_z) {
-        p_compress2 = dlsym(h_z,"compress2");
-        p_uncompress = dlsym(h_z,"uncompress");
-        p_zlibVersion = dlsym(h_z,"zlibVersion");
+        p_compress2 = plat_sym(h_z,"compress2");
+        p_uncompress = plat_sym(h_z,"uncompress");
+        p_zlibVersion = plat_sym(h_z,"zlibVersion");
     }
-    h_bre = dlopen("libbrotlienc.so.1", RTLD_NOW);
-    h_brd = dlopen("libbrotlidec.so.1", RTLD_NOW);
+    h_bre = plat_open(brotli_enc_lib);
+    h_brd = plat_open(brotli_dec_lib);
     if (h_bre) {
-        p_BrotliEncoderMaxCompressedSize = dlsym(h_bre,"BrotliEncoderMaxCompressedSize");
-        p_BrotliEncoderCompress = dlsym(h_bre,"BrotliEncoderCompress");
-        p_BrotliEncoderVersion = dlsym(h_bre,"BrotliEncoderVersion");
+        p_BrotliEncoderMaxCompressedSize = plat_sym(h_bre,"BrotliEncoderMaxCompressedSize");
+        p_BrotliEncoderCompress = plat_sym(h_bre,"BrotliEncoderCompress");
+        p_BrotliEncoderVersion = plat_sym(h_bre,"BrotliEncoderVersion");
     }
-    if (h_brd) p_BrotliDecoderDecompress = dlsym(h_brd,"BrotliDecoderDecompress");
+    if (h_brd) p_BrotliDecoderDecompress = plat_sym(h_brd,"BrotliDecoderDecompress");
 }
 
 /* ---- main: same bytes, N x blk_kb blocks, best/med/max-of-reps ----
@@ -857,6 +961,366 @@ static int run_trial_stats(const char *only)
 }
 #endif /* ZPSE_TRIAL_STATS */
 
+/* ------------------------------------------------------------------ *
+ * `list MANIFEST`: whole files, one call per codec.
+ *
+ * The table above frames every codec identically at 64 KiB blocks, which is
+ * the right question for the typed-column matrix and hides one real
+ * difference: a file codec sees the whole file and can match across block
+ * boundaries, while a zpse frame is a run of independent 64 KiB blocks. Both
+ * are true of the shipped products, so both get measured. This mode is the
+ * file-shaped one, and it is what makes Silesia and real prose reachable.
+ *
+ * Usage: benchcol list MANIFEST [reps] [enc_flags] [blk_kb]
+ *   MANIFEST lines are `group label path` (whitespace separated); `#` and
+ *   blank lines are ignored. Every line is one row.
+ * Levels: zpse frame at blk_kb (default 64) with enc_flags (default 0),
+ *   zstd -3, lz4 round (the block call, no frame header), zlib -6, brotli q5.
+ *   Ratios are input:output; `gap` is zpse's compressed bytes against
+ *   zstd's, so + means zpse is larger. Every decode is memcmp-verified
+ *   before it is timed.
+ * ------------------------------------------------------------------ */
+typedef struct {
+    const char *name, *level;
+    int ok;
+    size_t (*comp)(const uint8_t *in, size_t n, uint8_t *out, size_t cap);
+    int (*decomp)(const uint8_t *in, size_t cn, uint8_t *out, size_t n);
+} WholeCodec;
+
+static size_t wz_comp(const uint8_t *in, size_t n, uint8_t *out, size_t cap)
+{
+    size_t len = 0;
+    if (zpse_compress_frame_ex(in, n, out, cap, &len,
+                               (uint32_t)g_blk, g_enc_flags, g_ea) != ZPSE_OK)
+        return 0;
+    return len;
+}
+static int wz_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
+{
+    size_t len = 0;
+    if (zpse_decompress_frame_ex(in, cn, out, n, &len, 0, g_da) != ZPSE_OK)
+        return -1;
+    return len == n ? 0 : -1;
+}
+static size_t wzs_comp(const uint8_t *in, size_t n, uint8_t *out, size_t cap)
+{
+    size_t r = p_ZSTD_compress(out, cap, in, n, 3);
+    return p_ZSTD_isError(r) ? 0 : r;
+}
+static int wzs_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
+{
+    size_t r = p_ZSTD_decompress(out, n, in, cn);
+    return (p_ZSTD_isError(r) || r != n) ? -1 : 0;
+}
+static size_t wzl_comp(const uint8_t *in, size_t n, uint8_t *out, size_t cap)
+{
+    int r;
+    if (n > (size_t)INT_MAX || cap > (size_t)INT_MAX) return 0;
+    r = p_LZ4_compress_default((const char *)in, (char *)out, (int)n, (int)cap);
+    return r <= 0 ? 0 : (size_t)r;
+}
+static int wzl_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
+{
+    int r;
+    if (cn > (size_t)INT_MAX || n > (size_t)INT_MAX) return -1;
+    r = p_LZ4_decompress_safe((const char *)in, (char *)out, (int)cn, (int)n);
+    return r != (int)n ? -1 : 0;
+}
+static size_t wzz_comp(const uint8_t *in, size_t n, uint8_t *out, size_t cap)
+{
+    unsigned long d = (unsigned long)cap;
+    return p_compress2(out, &d, in, (unsigned long)n, 6) == 0 ? (size_t)d : 0;
+}
+static int wzz_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
+{
+    unsigned long d = (unsigned long)n;
+    return p_uncompress(out, &d, in, (unsigned long)cn) == 0 && d == n ? 0 : -1;
+}
+static size_t wzb_comp(const uint8_t *in, size_t n, uint8_t *out, size_t cap)
+{
+    size_t d = cap;
+    return p_BrotliEncoderCompress(5, 22, 0, n, in, &d, out) ? d : 0;
+}
+static int wzb_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
+{
+    size_t d = n;
+    return p_BrotliDecoderDecompress(cn, in, &d, out) == 1 && d == n ? 0 : -1;
+}
+
+typedef struct {
+    char name[24];
+    size_t in, out[5];
+    double enc[5], dec[5];
+    int n, ns[5];
+} Group;
+
+static uint8_t *read_whole(const char *path, size_t *n_out)
+{
+    FILE *f = fopen(path, "rb");
+    long sz;
+    uint8_t *buf;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
+    sz = ftell(f);
+    if (sz <= 0 || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return NULL; }
+    buf = malloc((size_t)sz);
+    if (!buf) { fclose(f); return NULL; }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    *n_out = (size_t)sz;
+    return buf;
+}
+
+static int run_files(int argc, char **argv)
+{
+    const char *manifest = argv[0];
+    int reps = argc > 1 ? atoi(argv[1]) : 3;
+    long blk_kb = argc > 3 ? atol(argv[3]) : 64L;
+    FILE *mf;
+    char line[1200];
+    WholeCodec k[5];
+    Group grp[12];
+    int ngrp = 0, rows = 0, fails = 0, wins = 0;
+    size_t gin = 0, gout[5] = { 0, 0, 0, 0, 0 };
+    double gen[5] = { 0, 0, 0, 0, 0 }, gdec[5] = { 0, 0, 0, 0, 0 };
+    int gns[5] = { 0, 0, 0, 0, 0 };
+    int z, g;
+
+    if (reps < 1) reps = 1;
+    if (reps > 16) reps = 16;
+    if (blk_kb != 16L && blk_kb != 32L && blk_kb != 64L && blk_kb != 128L &&
+        blk_kb != 256L) {
+        printf("bad blk_kb %ld: want 16/32/64/128/256\n", blk_kb);
+        return 2;
+    }
+    g_blk = (size_t)blk_kb * 1024u;
+    mf = fopen(manifest, "r");
+    if (!mf) {
+        printf("cannot read manifest %s\n", manifest);
+        return 2;
+    }
+    load_all();
+
+    k[0] = (WholeCodec){ "zpse", "frame", 1, wz_comp, wz_decomp };
+    k[1] = (WholeCodec){ "zstd", "-3",
+        h_zstd && p_ZSTD_compress && p_ZSTD_decompress && p_ZSTD_isError,
+        wzs_comp, wzs_decomp };
+    k[2] = (WholeCodec){ "lz4", "fast",
+        h_lz4 && p_LZ4_compress_default && p_LZ4_decompress_safe,
+        wzl_comp, wzl_decomp };
+    k[3] = (WholeCodec){ "zlib", "-6",
+        h_z && p_compress2 && p_uncompress, wzz_comp, wzz_decomp };
+    k[4] = (WholeCodec){ "brotli", "q5",
+        h_bre && h_brd && p_BrotliEncoderCompress && p_BrotliDecoderDecompress,
+        wzb_comp, wzb_decomp };
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    print_host();
+    printf("file mode: one whole-file call per codec, %ld KiB zpse blocks, "
+           "best-of-%d reps, every decode memcmp-verified\n",
+           blk_kb, reps);
+    printf("levels: zpse frame (enc_flags=0x%lx), zstd -3, lz4 round, "
+           "zlib -6, brotli q5\n", (unsigned long)g_enc_flags);
+    printf("versions: zpse %s | zstd %s | lz4 %s | zlib %s | brotli %u.%u.%u\n",
+           zpse_version_string(),
+           p_ZSTD_versionString ? p_ZSTD_versionString() : "n/a",
+           p_LZ4_versionString ? p_LZ4_versionString() : "n/a",
+           p_zlibVersion ? p_zlibVersion() : "n/a",
+           p_BrotliEncoderVersion ? (p_BrotliEncoderVersion() >> 24) & 255u : 0u,
+           p_BrotliEncoderVersion ? (p_BrotliEncoderVersion() >> 16) & 255u : 0u,
+           p_BrotliEncoderVersion ? (p_BrotliEncoderVersion() >> 8) & 255u : 0u);
+    for (z = 1; z < 5; z++) {
+        if (!k[z].ok)
+            printf("skip: %s runtime missing, its cells are omitted "
+                   "(never zeroed)\n", k[z].name);
+    }
+    printf("| case | bytes | zpse (form) | zstd -3 | gap | lz4 round | zlib -6 | "
+           "brotli q5 |\n");
+    printf("|---|---:|---:|---:|---:|---:|---:|---:|\n");
+
+    while (fgets(line, sizeof line, mf)) {
+        char gname[24], label[64], path[1024];
+        uint8_t *in, *out, *dec;
+        size_t n = 0, cap, cn[5] = { 0, 0, 0, 0, 0 };
+        double sp_e[5] = { 0, 0, 0, 0, 0 }, sp_d[5] = { 0, 0, 0, 0, 0 };
+        char rb[5][16], gb[24], form[8] = "-";
+
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        if (sscanf(line, "%23s %63s %1023s", gname, label, path) != 3) {
+            printf("manifest: unreadable line: %s", line);
+            fails++;
+            continue;
+        }
+        in = read_whole(path, &n);
+        if (!in) {
+            printf("manifest: cannot read %s\n", path);
+            fails++;
+            continue;
+        }
+        if (n < 4096u) {
+            printf("manifest: %s is under one page, skipped\n", path);
+            free(in);
+            continue;
+        }
+        /* The whole-frame codecs refuse to run unless the buffer holds
+         * their worst case (rlefast and dpcm1 are both about 2n), so a
+         * tight cap here would silently disable the very paths this mode
+         * exists to measure. */
+        cap = 2u * n + (1u << 20);
+        out = malloc(cap);
+        dec = malloc(n);
+        if (!out || !dec) {
+            printf("oom reading %s\n", path);
+            free(in); free(out); free(dec);
+            fclose(mf);
+            return 1;
+        }
+        for (z = 0; z < 5; z++) {
+            double te = 0.0, td = 0.0;
+            int r, bad = 0;
+
+            if (!k[z].ok) continue;
+            for (r = 0; r < reps; r++) {
+                size_t cl;
+                double t0, t1;
+
+                t0 = now_ns();
+                cl = k[z].comp(in, n, out, cap);
+                t1 = now_ns();
+                if (!cl) { bad = 1; break; }
+                if (!te || t1 - t0 < te) te = t1 - t0;
+                cn[z] = cl;
+                t0 = now_ns();
+                if (k[z].decomp(out, cl, dec, n) != 0 ||
+                    memcmp(dec, in, n) != 0) { bad = 1; break; }
+                t1 = now_ns();
+                if (!td || t1 - t0 < td) td = t1 - t0;
+            }
+            if (bad) {
+                printf("| %s/%s | %llu | %s | | | | | |\n", gname, label,
+                       (unsigned long long)n, "FAILED");
+                cn[z] = 0;
+                continue;
+            }
+            sp_e[z] = (double)n * 1000.0 / te;
+            sp_d[z] = (double)n * 1000.0 / td;
+            if (z == 0) {
+                /* Which form the frame actually is: PSE1 (the block path)
+                 * or one of the whole-frame codecs. A row whose form is
+                 * not PSE1 is a frame a whole-frame codec committed, and
+                 * that is the only way this path can differ from the
+                 * block path on the same bytes. */
+                snprintf(form, sizeof form, "%.4s", (const char *)out);
+            }
+        }
+        for (z = 0; z < 5; z++) {
+            if (cn[z])
+                snprintf(rb[z], sizeof rb[z], "%.2f:1",
+                         (double)n / (double)cn[z]);
+            else
+                snprintf(rb[z], sizeof rb[z], "-");
+        }
+        if (cn[0] && cn[1]) {
+            snprintf(gb, sizeof gb, "%+.1f%%",
+                     100.0 * (double)cn[0] / (double)cn[1] - 100.0);
+            if (cn[0] < cn[1]) wins++;
+        } else {
+            snprintf(gb, sizeof gb, "-");
+        }
+        printf("| %s/%s | %llu | %s %s | %s | %s | %s | %s | %s |\n",
+               gname, label, (unsigned long long)n, rb[0], form, rb[1], gb,
+               rb[2], rb[3], rb[4]);
+        rows++;
+        gin += n;
+        for (z = 0; z < 5; z++) {
+            gout[z] += cn[z];
+            if (cn[z]) { gen[z] += sp_e[z]; gdec[z] += sp_d[z]; gns[z]++; }
+        }
+        for (g = 0; g < ngrp; g++)
+            if (strcmp(grp[g].name, gname) == 0) break;
+        if (g == ngrp && ngrp < 12) {
+            memset(&grp[ngrp], 0, sizeof grp[ngrp]);
+            snprintf(grp[ngrp].name, sizeof grp[ngrp].name, "%s", gname);
+            ngrp++;
+        }
+        if (g < ngrp) {
+            grp[g].in += n;
+            grp[g].n++;
+            for (z = 0; z < 5; z++) {
+                grp[g].out[z] += cn[z];
+                if (cn[z]) {
+                    grp[g].enc[z] += sp_e[z];
+                    grp[g].dec[z] += sp_d[z];
+                    grp[g].ns[z]++;
+                }
+            }
+        }
+        free(in); free(out); free(dec);
+    }
+    fclose(mf);
+
+    printf("\ngroups (composite over the bytes actually read; gap against "
+           "zstd, + = zpse larger):\n");
+    printf("| group | cases | bytes in | zpse | zstd | gap | lz4 | zlib | "
+           "brotli |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|\n");
+    for (g = 0; g < ngrp; g++) {
+        char rb[5][16], gb[24];
+        for (z = 0; z < 5; z++) {
+            if (grp[g].out[z])
+                snprintf(rb[z], sizeof rb[z], "%.2f:1",
+                         (double)grp[g].in / (double)grp[g].out[z]);
+            else
+                snprintf(rb[z], sizeof rb[z], "-");
+        }
+        if (grp[g].out[0] && grp[g].out[1])
+            snprintf(gb, sizeof gb, "%+.1f%%",
+                     100.0 * (double)grp[g].out[0] / (double)grp[g].out[1] -
+                         100.0);
+        else
+            snprintf(gb, sizeof gb, "-");
+        printf("| %s | %d | %llu | %s | %s | %s | %s | %s | %s |\n",
+               grp[g].name, grp[g].n, (unsigned long long)grp[g].in, rb[0],
+               rb[1], gb, rb[2], rb[3], rb[4]);
+    }
+    {
+        char rb[5][16], gb[24];
+        for (z = 0; z < 5; z++) {
+            if (gout[z])
+                snprintf(rb[z], sizeof rb[z], "%.2f:1",
+                         (double)gin / (double)gout[z]);
+            else
+                snprintf(rb[z], sizeof rb[z], "-");
+        }
+        if (gout[0] && gout[1])
+            snprintf(gb, sizeof gb, "%+.1f%%",
+                     100.0 * (double)gout[0] / (double)gout[1] - 100.0);
+        else
+            snprintf(gb, sizeof gb, "-");
+        printf("| **all** | %d | %llu | %s | %s | %s | %s | %s | %s |\n",
+               rows, (unsigned long long)gin, rb[0], rb[1], gb, rb[2], rb[3],
+               rb[4]);
+        printf("\nzpse is smaller than zstd on %d of %d cases; overall gap "
+               "%s over %llu bytes\n", wins, rows, gb,
+               (unsigned long long)gin);
+        printf("\nspeed, mean MB/s of uncompressed bytes across the cases:\n");
+        printf("| codec | encode | decode |\n|---|---:|---:|\n");
+        for (z = 0; z < 5; z++) {
+            char eb[24], db[24];
+            if (!gns[z]) continue;
+            fmt_rate(eb, sizeof eb, gen[z] / (double)gns[z]);
+            fmt_rate(db, sizeof db, gdec[z] / (double)gns[z]);
+            printf("| %s %s | %s | %s |\n", k[z].name, k[z].level, eb, db);
+        }
+    }
+    if (fails)
+        printf("\n%d manifest rows could not be read\n", fails);
+    return fails ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     const int nc = (int)(sizeof cases / sizeof cases[0]);
@@ -870,6 +1334,13 @@ int main(int argc, char **argv)
     double sum_enc[5] = { 0, 0, 0, 0, 0 };
     double sum_dec[5] = { 0, 0, 0, 0, 0 };
     int sum_n[5] = { 0, 0, 0, 0, 0 };
+    /* Compressed totals per case, kept for the frontier table that closes
+     * the block section: one row per case, every codec's ratio, and zpse's
+     * gap against zstd as a percentage of zstd's own output. */
+    size_t case_out[5] = { 0, 0, 0, 0, 0 };
+    const char *fname[64];
+    size_t fin[64], fout[64][5];
+    int fidx = 0;
     int i, c, r;
     int dec_only;
     long blk_kb = argc > 5 ? atol(argv[5]) : 64L;
@@ -900,6 +1371,16 @@ int main(int argc, char **argv)
         return run_trial_stats(argc > 2 && strcmp(argv[2], "all") != 0
                                    ? argv[2]
                                    : "");
+    }
+
+    /* `list MANIFEST`: whole-file mode, see run_files. */
+    if (argc > 1 && strcmp(argv[1], "list") == 0) {
+        if (argc < 3) {
+            printf("usage: benchcol list MANIFEST [reps] [enc_flags] [blk_kb]\n");
+            return 2;
+        }
+        g_enc_flags = argc > 4 ? (uint32_t)strtoul(argv[4], NULL, 0) : 0u;
+        return run_files(argc - 2, argv + 2);
     }
     load_all();
 
@@ -964,6 +1445,7 @@ int main(int argc, char **argv)
         if (only[0] && !strstr(cases[i].name, only)) continue;
         g_rng = 0x1234u + (uint32_t)i * 7919u;
         cases[i].gen();
+        memset(case_out, 0, sizeof case_out);
         uint64_t tcount[12] = { 0 };
         for (c = 0; c < 5; c++) {
             Codec *k = &codecs[c];
@@ -1004,6 +1486,7 @@ int main(int argc, char **argv)
                 printf("| %s | %s | FAILED | - | - | - |\n", cases[i].name, k->name);
                 free(clens); continue;
             }
+            case_out[c] = tot_c;
             for (r = 0; r < reps; r++) {
                 double t0 = now_ns(), t1, e_ns = 0.0;
                 double s0, s1, dsum = 0.0;
@@ -1101,6 +1584,13 @@ int main(int argc, char **argv)
             }
             free(clens);
         }
+        if (!onlyc[0] && case_out[0] && case_out[1] && fidx < 64) {
+            int z;
+            fname[fidx] = cases[i].name;
+            fin[fidx] = CSIZE;
+            for (z = 0; z < 5; z++) fout[fidx][z] = case_out[z];
+            fidx++;
+        }
     }
     printf("\nsummary (mean across run cases; encode vs decode split):\n");
     printf("| codec | cases | mean ratio | mean encode | mean decode |\n");
@@ -1118,6 +1608,48 @@ int main(int argc, char **argv)
             fmt_rate(db, sizeof db, sum_dec[c] / sum_n[c]);
             printf("| %s %s | %d | %s | %s | %s |\n",
                    codecs[c].name, codecs[c].level, sum_n[c], rb, eb, db);
+        }
+    }
+    if (fidx > 0) {
+        size_t gin = 0, gout[5] = { 0, 0, 0, 0, 0 };
+        int z;
+        printf("\nfrontier: one row per case; gap is zpse's compressed bytes "
+               "against zstd's (+ = zpse larger, so lost):\n");
+        printf("| case | zpse | zstd -3 | gap | lz4 fast | zlib -6 | brotli q5 |\n");
+        printf("|---|---:|---:|---:|---:|---:|---:|\n");
+        for (i = 0; i < fidx; i++) {
+            char rb[5][16], gb[16];
+            for (z = 0; z < 5; z++) {
+                if (fout[i][z])
+                    fmt_ratio(rb[z], sizeof rb[z], fin[i], fout[i][z]);
+                else
+                    snprintf(rb[z], sizeof rb[z], "-");
+            }
+            if (fout[i][0] && fout[i][1])
+                snprintf(gb, sizeof gb, "%+.1f%%",
+                         100.0 * (double)fout[i][0] / (double)fout[i][1] - 100.0);
+            else
+                snprintf(gb, sizeof gb, "-");
+            printf("| %s | %s | %s | %s | %s | %s | %s |\n",
+                   fname[i], rb[0], rb[1], gb, rb[2], rb[3], rb[4]);
+            gin += fin[i];
+            for (z = 0; z < 5; z++) gout[z] += fout[i][z];
+        }
+        printf("\ncomposite over the %d generated cases, %llu bytes in "
+               "(one number per codec, not a mean of ratios):\n",
+               fidx, (unsigned long long)gin);
+        printf("| codec | bytes out | ratio | vs zstd |\n|---|---:|---:|---:|\n");
+        for (z = 0; z < 5; z++) {
+            char rb[16], gb[16];
+            if (!gout[z]) continue;
+            fmt_ratio(rb, sizeof rb, gin, gout[z]);
+            if (gout[1] && z != 1)
+                snprintf(gb, sizeof gb, "%+.1f%%",
+                         100.0 * (double)gout[z] / (double)gout[1] - 100.0);
+            else
+                snprintf(gb, sizeof gb, z == 1 ? "baseline" : "-");
+            printf("| %s %s | %llu | %s | %s |\n", codecs[z].name,
+                   codecs[z].level, (unsigned long long)gout[z], rb, gb);
         }
     }
     free(g_in); free(g_comp); free(g_out);
