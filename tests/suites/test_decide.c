@@ -48,7 +48,7 @@ static int fails = 0;
 
 /* The decoder and encoder each carve an 8 KiB "comb" scratch out of their
  * arena for dense/tile exception buffers. It must be its own region: if it
- * were aliased onto recon/out/shuf/lzbuf (or the encoder's hist/shuf/lz), a
+ * were aliased onto recon/out/lzbuf (or the encoder's hist/lz), a
  * dense/tile exception pass would corrupt a plane being decoded. Both the
  * struct layout and the carve offsets are public (arena.h), so pin them. */
 static int ranges_overlap(const uint8_t *a, size_t asz,
@@ -71,13 +71,12 @@ static void comb_arena(void)
         return;
     }
     if (d.comb == 0 || d.recon == 0 || d.out_stage == 0 ||
-        d.shuf == 0 || d.lzbuf == 0) {
+        d.lzbuf == 0) {
         printf("FAIL comb: decoder region is null\n");
         fails++;
     }
     if (ranges_overlap(d.comb, ZPSE_D_SZ_COMB, d.recon, ZPSE_D_SZ_RECON) ||
         ranges_overlap(d.comb, ZPSE_D_SZ_COMB, d.out_stage, ZPSE_D_SZ_OUT) ||
-        ranges_overlap(d.comb, ZPSE_D_SZ_COMB, d.shuf, ZPSE_D_SZ_SHUF) ||
         ranges_overlap(d.comb, ZPSE_D_SZ_COMB, d.lzbuf, ZPSE_D_SZ_LZBUF)) {
         printf("FAIL comb: decoder comb overlaps another region\n");
         fails++;
@@ -89,13 +88,12 @@ static void comb_arena(void)
         return;
     }
     if (e.comb == 0 || e.input == 0 ||
-        e.hist == 0 || e.shuf == 0 || e.lz == 0) {
+        e.hist == 0 || e.lz == 0) {
         printf("FAIL comb: encoder region is null\n");
         fails++;
     }
     if (ranges_overlap(e.comb, ZPSE_E_SZ_COMB, e.input, ZPSE_E_SZ_INPUT) ||
         ranges_overlap(e.comb, ZPSE_E_SZ_COMB, e.hist, ZPSE_E_SZ_HIST) ||
-        ranges_overlap(e.comb, ZPSE_E_SZ_COMB, e.shuf, ZPSE_E_SZ_SHUF) ||
         ranges_overlap(e.comb, ZPSE_E_SZ_COMB, e.lz, ZPSE_E_SZ_LZ)) {
         printf("FAIL comb: encoder comb overlaps another region\n");
         fails++;
