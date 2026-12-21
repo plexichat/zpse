@@ -25,7 +25,6 @@
 
 #include "zpse/bits.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -171,9 +170,8 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
     uint32_t prefix, ns, coff = 0u, ne = 0u, nruns = 0u, i;
     uint64_t need;
     uint16_t first;
-    uint8_t *cs = 0, *esc = 0;
+    uint8_t *cs, *esc;
     uint32_t zero_run = 0u, eoff = 0u;
-    int rc = ZPSE_MRD_DECLINE;
 
     if (out_len != 0) *out_len = 0u;
     if (in == 0 || out == 0 || out_len == 0) return ZPSE_MRD_DECLINE;
@@ -226,12 +224,16 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
         return ZPSE_MRD_DECLINE;
     }
 
-    cs = (uint8_t *)malloc((size_t)coff + 4u);
-    if (ne != 0u) esc = (uint8_t *)malloc((size_t)6u * ne);
-    if (cs == 0 || (ne != 0u && esc == 0)) {
-        free(cs); free(esc);
-        return ZPSE_MRD_DECLINE;
-    }
+    /* Pass 1 proved both lengths exactly, so the control stream and the
+     * escape table already have their final offsets inside the caller's
+     * output: the control stream starts right after the verbatim prefix and
+     * the sorted escape table right after it. Filling them in place skips
+     * both temporary streams and both copies, and leaves this codec with no
+     * allocator call at all. Pass 2 repeats pass 1's loop on the same input,
+     * so it reproduces `coff` and `ne` byte for byte and never writes past
+     * `need` (checked against out_cap above, before the first store). */
+    cs = out + ZPSE_MRD_HEADER_SIZE + prefix;
+    esc = cs + coff;
 
     /* Pass 2: fill the control stream and the sorted escape table. */
     coff = 0u;
@@ -274,7 +276,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
         }
     }
 
-    /* Header, verbatim prefix, control stream, escape table. */
+    /* Header and verbatim prefix; the two streams are already in place. */
     first = zpse_load_u16le(in + prefix);
     zpse_store_u32le(out, ZPSE_MRD_MAGIC);
     zpse_store_u32le(out + 4u, n);
@@ -284,15 +286,9 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
     zpse_store_u32le(out + 16u, coff);
     zpse_store_u32le(out + 20u, nruns);
     memcpy(out + ZPSE_MRD_HEADER_SIZE, in, prefix);
-    memcpy(out + ZPSE_MRD_HEADER_SIZE + prefix, cs, coff);
-    if (ne != 0u) {
-        memcpy(out + ZPSE_MRD_HEADER_SIZE + prefix + coff, esc, (size_t)6u * ne);
-    }
 
     *out_len = (uint32_t)need;
-    rc = ZPSE_MRD_COMMIT;
-    free(cs); free(esc);
-    return rc;
+    return ZPSE_MRD_COMMIT;
 }
 
 int zpse_mrd_decode(const uint8_t *in, uint32_t in_len,
