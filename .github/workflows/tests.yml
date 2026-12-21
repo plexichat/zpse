@@ -13,10 +13,21 @@
 #    MSVC/MinGW-specific paths.
 name: tests
 
+# A pull request runs the gate once, on the pull_request event. Firing on every
+# push as well ran the whole matrix twice for the same head, and the second run
+# was cancelled by the concurrency group below -- which `gh pr checks` renders
+# as a failure, so a green PR looked red.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# One run per branch or PR head: a superseded push cancels its own predecessor
+# instead of leaving a cancelled run behind.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
