@@ -41,17 +41,87 @@
  * single long column, not a repeated block, so the file crosses block
  * boundaries the way a real one would.
  *
- * SIZE defaults to 4 MiB and must be a multiple of 64 KiB. Exit 0 on
- * success.
+ * SIZE defaults to 4 MiB and must be a multiple of 64 KiB. DIR is created
+ * (with any missing parents) when it does not exist, so a caller does not
+ * have to mkdir first. Exit 0 on success.
  */
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#if defined(_WIN32)
+#include <direct.h>
+#endif
+
 #include "columnar_gen.h"
 
 #define BLOCK 65536u
+
+#if defined(_WIN32)
+static int make_one_dir(const char *path)
+{
+    return _mkdir(path);
+}
+#else
+static int make_one_dir(const char *path)
+{
+    return mkdir(path, 0777);
+}
+#endif
+
+/* Create DIR and every missing parent, reporting each component made. A
+ * component that is already there is fine; a separator is the only place a
+ * directory can end, so walking them is all mkdir(2) needs. Returns 0 on
+ * success, 1 when the directory cannot be made, 2 when DIR is not a path. */
+static int make_dir(const char *path)
+{
+    char buf[1024];
+    size_t n = strlen(path);
+    size_t i;
+    struct stat st;
+
+    if (n == 0) {
+        fprintf(stderr, "DIR must not be empty\n");
+        return 2;
+    }
+    if (n >= sizeof buf) {
+        fprintf(stderr, "path too long\n");
+        return 2;
+    }
+    memcpy(buf, path, n + 1);
+    for (i = 1; i <= n; i++) {
+        char sep = buf[i];
+
+        if (sep != '/' && sep != '\\' && sep != '\0') continue;
+        buf[i] = '\0';
+        /* "C:" names a drive; the root is as far as that component goes. */
+        if (buf[0] != '\0' && !(i == 2 && buf[1] == ':')) {
+            if (make_one_dir(buf) == 0) {
+                printf("created %s\n", buf);
+            } else if (errno != EEXIST) {
+                fprintf(stderr, "cannot create %s: %s\n", buf,
+                        strerror(errno));
+                buf[i] = sep;
+                return 1;
+            }
+        }
+        buf[i] = sep;
+    }
+    if (stat(path, &st) != 0) {
+        fprintf(stderr, "cannot create %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "cannot create %s: not a directory\n", path);
+        return 1;
+    }
+    return 0;
+}
 
 static const char *const names[10] = {
     "zeros", "incr", "random", "sparse", "strided",
@@ -1152,7 +1222,7 @@ int main(int argc, char **argv)
     static uint8_t block[BLOCK];
     unsigned long size = 4u * 1024u * 1024u;
     char path[1024];
-    int i, mixed = 0, probe = 0, pages = 0, probe_shape = -1, ai;
+    int i, rc, mixed = 0, probe = 0, pages = 0, probe_shape = -1, ai;
 
     if (argc < 2) {
         fprintf(stderr,
@@ -1190,6 +1260,8 @@ int main(int argc, char **argv)
                 "--mixed, --probe and --pages are separate corpora\n");
         return 2;
     }
+    rc = make_dir(argv[1]);
+    if (rc != 0) return rc;
     if (pages) {
         return write_page_corpus(argv[1], (size_t)size);
     }
