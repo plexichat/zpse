@@ -116,14 +116,21 @@ static void na_raw_free(void *p)
 }
 #else
 #define NA_HDR 16u
+/* The size lives in the last size_t of the header, i.e. immediately before
+ * the pointer handed out, so both readers find it as p[-1]. */
 static void *na_raw_alloc(size_t n)
 {
     size_t body = (n == 0u) ? 1u : ((n + NA_HDR - 1u) & ~(NA_HDR - 1u));
     void *m = mmap(0, body + NA_HDR, PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (m == MAP_FAILED) return 0;
-    ((size_t *)m)[0] = body;
+    ((size_t *)((uint8_t *)m + NA_HDR))[-1] = body;
     return (uint8_t *)m + NA_HDR;
+}
+
+static void na_raw_free(void *p)
+{
+    if (p != 0) munmap((uint8_t *)p - NA_HDR, ((size_t *)p)[-1] + NA_HDR);
 }
 
 static void *na_raw_calloc(size_t a, size_t b)
@@ -149,11 +156,6 @@ static void *na_raw_realloc(void *p, size_t n)
     memcpy(q, p, keep);
     na_raw_free(p);
     return q;
-}
-
-static void na_raw_free(void *p)
-{
-    if (p != 0) munmap((uint8_t *)p - NA_HDR, ((size_t *)p)[-1] + NA_HDR);
 }
 #endif
 

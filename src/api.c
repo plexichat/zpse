@@ -259,13 +259,19 @@ static int api_encoder_init(ZpseEncoder *e, void *arena, uint32_t n)
     return zpse_encoder_init(e, arena, (size_t)ZPSE_ENC_ARENA_SIZE);
 }
 
-/* Decode has no block size in hand before it parses the header, but it does
- * have the caller's output capacity, and the block decoder refuses to
- * produce more than that. A capacity of one page therefore bounds the block
- * to one page. */
-static int api_decoder_init(ZpseDecoder *d, void *arena, uint32_t out_cap)
+/* Decode picks the layout from the block's own decoded size, never from the
+ * caller's spare output capacity: a page store may hand over a buffer larger
+ * than one page, and that must not make the library reach for the full
+ * layout's offsets inside a page-sized arena. A header that does not parse
+ * takes the full layout, which is safe because init writes nothing and the
+ * decode reports the bad header before it touches a region. */
+static int api_decoder_init(ZpseDecoder *d, void *arena, const uint8_t *in,
+                            uint32_t in_len)
 {
-    if (out_cap <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+    uint32_t comp = 0u, uncomp = 0u;
+
+    if (zpse_block_probe(in, in_len, &comp, &uncomp) == ZPSE_OK &&
+        uncomp <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
         return zpse_decoder_init_page(d, arena, (size_t)ZPSE_DEC_PAGE_ARENA_SIZE);
     }
     return zpse_decoder_init(d, arena, (size_t)ZPSE_DEC_ARENA_SIZE);
@@ -341,7 +347,7 @@ int zpse_decompress_block_ex(const uint8_t *in, uint32_t in_len,
     if (in_len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_TRUNCATED;
     }
-    rc = api_decoder_init(&dec, dec_arena, out_cap);
+    rc = api_decoder_init(&dec, dec_arena, in, in_len);
     if (rc != ZPSE_OK) {
         return rc;
     }
