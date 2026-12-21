@@ -32,9 +32,11 @@
 
 static uint8_t in[MAXN] __attribute__((aligned(64)));
 static uint8_t out[MAXN] __attribute__((aligned(64)));
-/* A w=2 split of a 64 KiB block is two 32 KiB planes. */
-static uint8_t planes[16][32768] __attribute__((aligned(64)));
-static uint8_t ref[16][32768] __attribute__((aligned(64)));
+/* The widest plane is the whole block: w=1 splits a 64 KiB block into one
+ * 64 KiB plane, w=2 into two 32 KiB ones. Sizing these for the w=2 case
+ * made the w=1 reference write past the end of the array. */
+static uint8_t planes[16][MAXN] __attribute__((aligned(64)));
+static uint8_t ref[16][MAXN] __attribute__((aligned(64)));
 
 static int is_delta(unsigned id)
 {
