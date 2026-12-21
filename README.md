@@ -1,11 +1,11 @@
 # zpse
 
 A block-format compressor in C11. 64 KiB blocks by default (up to 256 KiB via
-`-b`), with a 4 KiB page mode for zram-style stores, caller-owned arenas, no
-allocation, no I/O and no global
-state. A compressed block is a pure function of its own bytes: the output is
-byte-identical on every build, every compiler, every SIMD level and every
-worker count.
+`-b`), with a 4 KiB page mode for zram-style stores, caller-owned arenas for
+the block path, no I/O, and no shared state a stream can depend on. A
+compressed block is a pure function of its own bytes: the output is
+byte-identical on every compiler CI builds (gcc, clang, MSVC), every SIMD
+level and every worker count.
 
 It is built for the case where a codec has to be *predictable*: decode at
 multi-gigabyte rates out of cache, never touch the allocator, and reject
@@ -29,11 +29,15 @@ rc = zpse_decompress_block(comp, clen, out, sizeof out, &olen, dec_arena);
 The buffers above size one default 64 KiB block. A caller using the full
 `ZPSE_MAX_BLOCK_SIZE` (256 KiB) sizes them to that instead.
 
-Both arenas are 64-byte aligned and owned by the caller; nothing inside the
-library allocates. They are 1344 KiB (encode) and 1024 KiB (decode), named
+Both arenas are 64-byte aligned and owned by the caller; the block codec
+allocates nothing. Three whole-frame paths grow their own scratch: MRD and
+BSM1 for 16-bit content, f64fast for float64 arrays (see each file's header).
+The only process-wide state is a per-thread CPU-feature cache, and no stream
+depends on it. They are 1344 KiB (encode) and 1024 KiB (decode), named
 `ZPSE_ENC_ARENA_SIZE` and `ZPSE_DEC_ARENA_SIZE`. `rc` is negative on failure;
-every status in `include/zpse/status.h` is reachable from a corrupt stream and
-is tested that way.
+every malformed-stream status in `include/zpse/status.h` is reachable from a
+corrupt stream and is tested that way; `ZPSE_BAD_ARG` and
+`ZPSE_OUTPUT_OVERFLOW` are caller errors, not stream findings.
 
 The version is `ZPSE_VERSION_STRING`, standard semantic versioning -- the three
 numbers of `MAJOR.MINOR.PATCH`, no stage letter and no build suffix -- and
@@ -93,9 +97,10 @@ The short version:
 * **Typed columns are the strong case.** Predictors and byte transposes beat a
   match finder when values are monotone, fixed-width or dictionary-coded.
 * **Text is the weak case, and the block decision is why.** LZ compression is
-  now done by vendored LZ4 1.10.0, so the cost is the per-block shape sweep --
-  the screens, the tile trials and the candidate pricing -- rather than a
-  custom match finder.
+  now one raw LZ4 stream, produced by vendored LZ4 1.10.0: a level-tuned
+  greedy parser (`src/text_lz.h`) for blocks up to 64 KiB and
+  `LZ4_compress_default` above that. The cost is the per-block shape sweep --
+  the screens, the tile trials and the candidate pricing -- not the parse.
 * **Decode is fast** because the tile path is a vectorised reconstruction and
   the LZ forms are raw LZ4 blocks decoded by `LZ4_decompress_safe` into the
   block's declared output size.
@@ -130,16 +135,18 @@ compressed streams match a plain `-O2` build byte for byte.
 | `xml` | 5,345,280 | 3.91:1 | 725 | 4465 |
 | **total** | **211,938,580** | **2.15:1** | **520** | **3578** |
 
-Half of Silesia is English prose, the shape the tile model is weakest on.
-`sao` and `osdb` are close to the raw path doing a copy; `nci`, `samba` and
-`xml` are the structured files the predictors handle well.
+Just over a quarter of Silesia is English prose (dickens, webster, reymont),
+the shape the tile model is weakest on. `sao` is close to the raw path doing a
+copy; `osdb` is not. `nci`, `samba` and `xml` are the structured files the
+predictors handle well.
 
 ### Where a Silesia encode goes now
 
 The old per-stage counter table is gone with the custom match finder: there is
 no finder pass to attribute time to any more. A block still pays for the
 screens, the tile trials and the final candidate pricing, but the LZ candidate
-itself is now a single `LZ4_compress_default` call. The per-file totals above
+itself is one greedy LZ4 parse (`text_lz_encode` up to 64 KiB,
+`LZ4_compress_default` above). The per-file totals above
 are the current figures; the stage breakdown was produced by a scratch tool
 that is not part of the suite and was not re-run for this change.
 
@@ -153,7 +160,7 @@ historical figure for the old finder, not the current path. The two files
 that were not finder-bound were bound by the trial loop instead -- `x-ray`
 (medical image) and `mr` spent 54% and 51% of a block in their one full shape
 trial. Raising the ceiling means a faster search or fewer passes, and fewer
-passes costs ratio: level 1 writes no LZ form at all and runs at 816 MB/s for
+passes costs ratio: level 1 writes no LZ form at all and runs at 814 MB/s for
 1.27:1, and `LZ_FAST` is one pass at 2.19:1.
 
 That old finder was one hash probe per position over a 2^15-entry table, with
@@ -163,11 +170,13 @@ bought nothing. LZ4 now owns the match search in a single
 `LZ4_compress_default` call. The trial loop is the second ceiling. A
 full-size block's price window is a fifth of the block, so a block runs one
 full shape trial, and the survivors the sweep abandons after it are the ones
-the price could not separate by more than a sixteenth.
+the price could not separate by more than a sixty-fourth.
 
 The cross-tool comparison uses `tests/benchmarks/bench_pareto.sh`, which
 encodes one frame per tool with every output sent to `/dev/null`, round-trips
-and compares every row before timing it, and pins one core. Rates here are the
+and compares every row before timing it, and pins one core. That is a whole
+process per row, so its rates sit below the per-file table above, and its
+ratios describe one frame rather than twelve files. Rates here are the
 codec's, not the filesystem's; the read floor is printed by the script.
 
 | tool | packed bytes | ratio | encode MB/s | decode MB/s |
@@ -191,7 +200,7 @@ still pays a share of its read; it is the same share for every row. All three
 tools are the real binaries: `lz4` 1.10.0 and `zstd` from their CLIs.
 
 On this corpus the default level is not the frontier: lz4 encodes about 3.7
-times as fast at the same ratio, and zstd writes 28% fewer bytes at a fifth of
+times as fast at the same ratio, and zstd writes 48% fewer bytes at 1/73 of
 the rate. zpse 1 is the encode row and `MAX` is the only row under 2.4:1. That
 is the honest summary of Silesia -- zpse is a decode-and-determinism choice,
 not a text-ratio choice.
@@ -258,7 +267,7 @@ so the cross-codec comparison builds on hosts without shared-library loading;
 packed bytes include each codec's framing (two length bytes are charged to a
 raw lz4 block). `tests/benchmarks/refresh_tables.sh` still regenerates the
 `dlopen` variant. Rates below are best-of-five, one process, 16 MiB non-zero
-corpus, and the corpus sha256 is pinned by the generator.
+corpus, and the corpus sha256 is pinned by `page_table_static.sh`.
 
 | codec | ratio | encode MB/s | decode MB/s |
 | --- | ---: | ---: | ---: |
@@ -327,8 +336,9 @@ tile model and the decode ceilings.
 | `sawtooth` | 565:1 | 860 | 9570 |
 
 On the same machine `memcpy` measures 49,220 MB/s and `memset` 86,620 MB/s.
-The one-value rows decode within a couple of percent of `memcpy`; the raw row is
-a copy plus a header check. The rest are transform-bound, not memory-bound.
+The one-value rows decode faster than `memcpy` (64,680 and 60,260 MB/s) because
+expanding one value into a line costs less than copying it. The raw row is a
+copy plus a header check. The rest are transform-bound, not memory-bound.
 
 ## Effort levels
 
@@ -351,7 +361,7 @@ best of three):
 | 6 (default) | 5.24:1 | 719 | 8562 | same as 5 |
 | 7 | 5.24:1 | 739 | 7533 | same as 5 |
 | 8 | 5.25:1 | 716 | 8182 | tied-field cut off, all tied survivors kept |
-| 9 `MAX` | 5.28:1 | 677 | 9128 | same as 8 plus Huffman over the LZ payload |
+| 9 `MAX` | 5.28:1 | 677 | 9128 | one trial instead of two, plus Huffman over the LZ payload |
 
 The jump from 4 to 5 is the LZ4 search and the LZ form; the jump from 1 to 2
 is the full predictor prescreen. Levels 3-4 and 6-9 buy little on this corpus,
@@ -363,8 +373,8 @@ vary down the ladder. The
 suite pins the ladder on its own sizes; on this 25-case corpus a few rows tie
 or differ by a handful of bytes rather than strictly shrinking, and four cases
 (`dict_u16le`, `rle_lens`, `uuid_mix`, `zeros_burst`) are a few bytes LARGER at
-5-9 than at 4, which is the same property the suite's own sizes pin in the
-other direction. Level 9 is the only rung that offers the entropy pass, and it
+5-9 than at 4: the ladder is monotonic on the suite's own corpus, not on this
+matrix. Level 9 is the only rung that offers the entropy pass, and it
 costs about 6% of the level-8 encode rate on this corpus.
 
 ## Parallel frames
@@ -472,12 +482,13 @@ with each block naming the one it used. The `ZPSE_B_HUF` form is bit 7 on its
 own; its 12-byte payload header carries a fixed `inner_form` of `ZPSE_B_LZ`.
 The payload is split into four independent bit streams and wraps a payload that
 already won, so it composes with the LZ4 form. It is offered from level 9 up,
-or at any level with `ZPSE_ENC_HUF`, and kept only when it saves at least a
+or at levels 5-9 with `ZPSE_ENC_HUF`, and kept only when it saves at least a
 sixty-fourth of the payload it wraps. It is a size-only option: if the entropy
 layer does not pay for itself on an LZ4 stream the block stays as raw LZ4.
 
-All block forms carry the same header shape and decode independently. That is
-what makes a block the unit of random access, and an optional `FrameIndex` lets
+The 32-byte forms (RAW, tile, LZ, HUF) share one header shape; the page-sized
+FLAT and TEXT forms carry their own 16-byte header. Every form decodes
+independently. That is what makes a block the unit of random access, and an optional `FrameIndex` lets
 `zpse_seek_frame()` decode block *k* without touching block *k-1*. The index is
 checksummed and every entry is verified against the block it points at; a frame
 with a corrupt or truncated index is refused rather than followed.
@@ -506,11 +517,13 @@ a library entry point with no CLI flag.
 
 These four are opt-in containers the ladder decoder never chooses: a caller
 asks for them explicitly. The CLI's `-F7`/`-7` and `-R` arms time FLAT7 and
-REPACK against the block codec on the same input. DPCM1 and MRD are two more
-whole-frame paths that need no flag: they auto-fire by default on gated 16-bit
-content at every level, and bits 17 and 18 are accepted as no-ops. None of the
-six is a new block form; each declines anything outside its gate back to the
-ordinary block codec.
+REPACK against the block codec on the same input. DPCM1, MRD and BSM1 are
+three more whole-frame paths that need no flag: DPCM1 and MRD auto-fire by
+default on gated 16-bit content at every level, and bits 17 and 18 are
+accepted as no-ops; BSM1, the whole-frame bitshuffle for the same shape, is
+tried before MRD at level 5 and above on 1 MiB or more of gated input. None of
+the seven is a new block form; each declines anything outside its gate back to
+the ordinary block codec.
 
 ## Building and testing
 
@@ -543,10 +556,11 @@ The parallel frame encoder is the one part behind a switch: add `-DZPSE_MT
 -pthread` (POSIX; Win32 uses `CreateThread`). `tests/runners/run.sh` builds
 `test_parallel` both ways and requires the same frames from each.
 
-Portable C11, no compiler-specific code outside `#if defined(__GNUC__)` guards.
+Portable C11, with MSVC/GCC/Clang branches only in the dispatch and thread
+layers.
 AVX2 paths are selected at runtime by `zpse_cpu_caps()`, and the scalar
-fallbacks are bit-identical; the parity suite proves that across every length
-and row count. One toolchain does not get the AVX2 kernels: gcc on Windows
+fallbacks are bit-identical; the parity suite proves that across 25 block
+sizes and the tile row counts it enumerates. One toolchain does not get the AVX2 kernels: gcc on Windows
 cannot align a 32-byte stack slot for a by-value `__m256i`, so `hot.h` answers
 `ZPSE_AVX2_ABI_OK 0` there and every kernel compiles to its SSE2 or scalar
 twin. `-DZPSE_AVX2_ABI_OK=0` builds the kernels out anywhere, which is how that
@@ -579,8 +593,9 @@ same digest in all three. The benchmarks are all under
 | `refresh_tables.sh` | regenerates the reproducible tables in one pass |
 | `lib_stage.sh` | memory staging and the read floor, sourced by the scripts above |
 
-None of them writes into the repository; corpora and tools that are not already
-on the host are fetched into a temporary directory.
+None of them writes into the repository except `huf_train.c`, which refits
+`src/huf_tables.inc` in place; corpora and tools that are not already on the
+host are fetched into a temporary directory.
 
 ## CLI
 
@@ -623,20 +638,20 @@ to `bench`, `-R` adds an in-memory ZRPK arm to
   tile forms. Ratio loses to zstd on redundant text and on memory pages.
 * **Encode is slower than lz4's** because every block is decided, not merely
   encoded: the screens, tile trials and candidate pricing dominate. The LZ
-  candidate itself is a single LZ4 call. On Silesia the default level encodes
-  at about 506 MB/s against lz4 1's ~830 MB/s in the same CLI harness.
+  candidate itself is one LZ4 parse. On Silesia lz4 1 encodes about 3.7 times
+  faster at the same ratio (the frontier table above).
 * **The default level trades decode speed for ratio.** A block the LZ form wins
   decodes at 1–4 GB/s instead of the tile path's 5–13 GB/s. If decode latency
   is the only metric, level 4 is the lever.
-* **The whole-frame paths are mostly caller-driven.** Six paths sit outside
+* **The whole-frame paths are mostly caller-driven.** Seven paths sit outside
   the ladder. FLAT7 (`F7P1`), REPACK (`ZRPK`), RLE1 (`RLE1`) and f64fast
   (`F64F`) are opt-in self-delimiting containers with a magic and a narrow
   input gate; each declines anything outside its gate back to the ordinary
   block codec. FLAT7 and REPACK have in-memory A/B arms in `bench`
   (`-F7`/`-7` and `-R`); RLE1 and f64fast are library entry points with no CLI
-  flag. DPCM1 and MRD are the other two: they are enabled at every level and
-  auto-fire on gated 16-bit content with no flag -- bits 17 and 18 are accepted
-  but ignored. None is a general-purpose replacement for the ladder. REPACK is
+  flag. DPCM1, MRD and BSM1 are the other three: they are enabled at every
+  level and auto-fire on gated 16-bit content with no flag -- bits 17 and 18
+  are accepted but ignored. None is a general-purpose replacement for the ladder. REPACK is
   a ratio codec, not a speed path: its decode is much slower than the ordinary
   block decoder.
 * **No column semantics.** The format does not know record boundaries or null
@@ -650,8 +665,8 @@ to `bench`, `-R` adds an in-memory ZRPK arm to
   cover the malformed-input cases that are tested; there is no formal
   verification.
 * **The wire format is defined by this tree.** `include/zpse/constants.h`,
-  `types.h` and the encoder/decoder pair are the definition, and the parity
-  suite pins it.
+  `types.h` and the encoder/decoder pair are the definition; `test_frame` and
+  `test_hostile` pin it, and the parity suite pins build-to-build identity.
 * **Speed numbers above are one machine.** Do not quote them as a property of
   the codec.
 

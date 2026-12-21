@@ -45,11 +45,9 @@
 #if defined(__GNUC__) && ZPSE_HAVE_X86 && !defined(_MSC_VER)
 #define ZPSE_TARGET_SSE2 __attribute__((target("sse2")))
 #define ZPSE_TARGET_SSSE3 __attribute__((target("ssse3")))
-#define ZPSE_TARGET_AVX2 __attribute__((target("avx2")))
 #else
 #define ZPSE_TARGET_SSE2
 #define ZPSE_TARGET_SSSE3
-#define ZPSE_TARGET_AVX2
 #endif
 
 /* A nibble table replaces the eight-step bit loop: two lookups and an add,

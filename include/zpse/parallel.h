@@ -50,7 +50,7 @@ extern "C" {
 
 /* Encode `in` as one frame using up to `threads` workers.
  *
- * `enc_arenas` holds `arena_count` caller-owned 464 KiB encode arenas
+ * `enc_arenas` holds `arena_count` caller-owned 1344 KiB encode arenas
  * (ZPSE_ENC_ARENA_SIZE, 64-B aligned); the number of workers is
  * min(threads, arena_count, blocks) and `threads` 0 or 1 means one worker.
  * With threads > 1 the caller's buffer must hold the reserved layout --
@@ -160,7 +160,7 @@ int zpse_compress_frame_stream(const uint8_t *in, size_t in_len,
  * bytes at one core. Block k lands at k * nominal_block_size in `output`,
  * so the decoded frame is the sequential one, byte for byte.
  *
- * `dec_arenas` holds `arena_count` caller-owned 384 KiB decode arenas
+ * `dec_arenas` holds `arena_count` caller-owned 1 MiB decode arenas
  * (ZPSE_DEC_ARENA_SIZE, 64-B aligned). A worker has no other state and no
  * buffer of its own: it decodes block k into `output + k * nominal` and
  * writes nothing outside it, so two workers cannot touch the same byte. That

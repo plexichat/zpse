@@ -9,8 +9,8 @@
  *   u32 command_count        number of LZ4 sequences in the block
  *   raw LZ4 block            LZ4_compress_default output
  *
- * LZ4's 2-byte distances give a 64 KiB window by definition, which is
- * exactly the block cap, so nothing here reads across a block boundary.
+ * LZ4's 2-byte distances give a 64 KiB window by definition, inside the
+ * 256 KiB block cap, so nothing here reads across a block boundary.
  * The old fast and hexadecimal selectors are gone: there is one codec and
  * one payload form. See src/lz4block.c. */
 
@@ -19,20 +19,13 @@
 
 #define ZPSE_LZ_MIN_MATCH       4u
 #define ZPSE_LZ_MAX_MATCH       259u   /* 4 + 255 */
-/* LZ4 owns the match search and needs no caller-supplied table. Only the
- * match bounds used by the block-layer screens stay live here; the old
- * table and hash-width sizing constants are legacy and unused. The two
- * hash-bit values below remain only as inert arguments at the old LZ pass
- * call sites (src/block.c); ZPSE_LZ_LAZY_MAX still bounds lazy-window
- * trial encodes on short blocks. */
+/* LZ4 owns the match search and needs no caller-supplied table. The hash
+ * width below survives only as an inert argument at the block layer's LZ
+ * screens (src/block.c); the wide table and the lazy window went with the
+ * old finder. */
 #define ZPSE_LZ_HASH_BITS       13u
-#define ZPSE_LZ_HASH_BITS_WIDE  14u
 
 #define ZPSE_LZ_MIN_CMD         2u
-
-#ifndef ZPSE_LZ_LAZY_MAX
-#define ZPSE_LZ_LAZY_MAX        16384u
-#endif
 
 /* Minimum payload the block layer budgets for an LZ candidate. */
 #define ZPSE_LZ_MIN_PAYLOAD     10u

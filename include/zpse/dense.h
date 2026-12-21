@@ -7,7 +7,7 @@
  * per 256 bytes. A dense record codes a whole segment plane with ONE
  * predictor, ONE mask over the plane and ONE residual stream, so the same
  * bytes cost a dozen headers per plane instead of a dozen per tile. The
- * record sits where the tile records would: directly after the 16-byte
+ * record sits where the tile records would: directly after the 8-byte
  * segment header, and a segment that uses the form uses nothing else.
  *
  * A dense record is marked by bit 6 of its flag byte -- the bit tile

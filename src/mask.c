@@ -184,7 +184,6 @@ int zpse_mask_test(const uint32_t words[8], uint16_t pos)
  * SSE2 count and the scalar decoders, which are bit-identical. */
 #if (defined(__x86_64__) || defined(_M_X64)) && \
     (defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER))
-#define ZPSE_MASK_HAVE_X86 1
 #define ZPSE_MASK_HAVE_SIMD 1
 #define ZPSE_MASK_HAVE_POPCNT 1
 #if ZPSE_MASK_FAST4K
@@ -202,7 +201,6 @@ int zpse_mask_test(const uint32_t words[8], uint16_t pos)
 #define ZPSE_MASK_POPCNT __attribute__((target("popcnt")))
 #endif
 #else
-#define ZPSE_MASK_HAVE_X86 0
 #define ZPSE_MASK_HAVE_SIMD 0
 #define ZPSE_MASK_HAVE_POPCNT 0
 #define ZPSE_MASK_HAVE_AVX2 0

@@ -1,6 +1,6 @@
 /* The encoder's effort levels, as a contract.
  *
- * The nine levels (1 = FASTEST ... 9 = MAX, with the default at 5) trade
+ * The nine levels (1 = FASTEST ... 9 = MAX, with the default at 6) trade
  * size for time in one direction: the fastest
  * writes the biggest block and the deepest writes the smallest. That is
  * the promise the levels make, and nothing pins it -- a level that

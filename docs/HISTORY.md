@@ -10,7 +10,39 @@ is a pure function of its own bytes. No allocation, no I/O, no global state, no
 cross-block window, and no dependence on the machine, the compiler, the SIMD
 level or the thread count. Every optimisation below is therefore an encoding
 decision or a faster way to make the same decision -- never a change to what a
-stream means.
+stream means. That rule still holds for the block path; the whole-frame codecs
+added later grow their own scratch, as the README says.
+
+## Status index
+
+The record is kept whole, but not every entry describes code that is still in
+the tree. A section whose path has since been removed or replaced carries a
+*Superseded* line under its heading:
+
+* the custom LZ stack, all removed in 9e2d144: "The fast LZ decoder, and where
+  its time actually went", "The finder's next key, read before the candidate",
+  "The fast form's finder, the same lookahead (later removed)", "lz4's
+  one-byte shift in the fast form's probe", "Wider steps in the match copy",
+  "The page lazy probe measured its match a byte at a time", "The token
+  decoder gets a trusted region too", "Committing the fast form in the
+  finder-first pass";
+* the finder-attributed Silesia profile, "Why a Silesia encode is not five
+  hundred megabytes a second";
+* the parked fast-form diff, "The parked fast-form diff: why gating it is not
+  a one-line fix";
+* the fixed-distance form, "The fixed-distance form, its tight decoder, and
+  the whole-frame fast paths";
+* a table snapshot the README has replaced, "The two macro tables, re-read on
+  the shipped scripts";
+* the transform prototypes as they stood before integration, "The transform
+  extension prototypes, verified but not integrated".
+
+Two pairs measure the same thing twice, and the later entry carries the
+current numbers: "What is left in a trial, and in the page finder" against
+"Where a default-level block spends its cycles", and "The CLI's own I/O is
+part of the wall clock" against "The decode round that produced no second
+speedup". They are cross-referenced in place rather than folded, so both
+measurements stay readable.
 
 ## The starting point
 
@@ -159,6 +191,9 @@ README only where it still explains a shipped choice; the numbers live with
 the harness that produced them.
 
 ## The fast LZ decoder, and where its time actually went
+
+*Superseded: this decoder went with `src/lzfast.c` in 9e2d144; `LZ_FAST` is
+one LZ4 pass now. The measurements are kept as the record.*
 
 `LZ_FAST` is the form the page table quotes first, and on prose it decoded
 30-45% slower than lz4 per 64 KiB block while issuing 5-15% *fewer* commands --
@@ -327,6 +362,9 @@ second pass to gain four bytes.
 
 ## Why a Silesia encode is not five hundred megabytes a second
 
+*Superseded: every share here belongs to the custom finder, which 9e2d144
+replaced with LZ4. The per-file numbers are the record.*
+
 The entropy pass is not the gate. It writes at 2.2 GB/s and reads at 1.5, and
 it only ever wraps a payload the block encoder has already produced, so a
 Silesia block cannot be waiting on it. The gate is the match finder, and the
@@ -477,6 +515,8 @@ bytes -- is now tested by an out-of-order decode and not only an in-order one.
 
 ## The finder's next key, read before the candidate
 
+*Superseded: `ZPSE_LZ_PIPE_NEXT` went with `src/lz.c` in 9e2d144.*
+
 The match finder spends its time on one dependent chain: hash the four bytes
 at the cursor, load the table entry that hash names, then load the four bytes
 at that entry and compare. The third step cannot start until the second
@@ -536,6 +576,9 @@ the fast-form lookahead below is one of those, and it agreed on both.
 
 ## The fast form's finder, the same lookahead (later removed)
 
+*Superseded: `src/lz.c` and `src/lz2.c` were removed in 9e2d144; the
+lookahead measurement is kept.*
+
 The token form's finder (`src/lz.c`, later removed) got its next-key lookahead
 first. This was the same lever in the fast form (`src/lz2.c`, later removed),
 which was the one text blocks actually ran, and it paid twice over because the
@@ -561,6 +604,8 @@ against 376 MB/s) with the payload identical to the byte, 169,502,562 bytes
 both ways.
 
 ## lz4's one-byte shift in the fast form's probe
+
+*Superseded: the fast probe went with `src/lz2.c` in 9e2d144.*
 
 The fast form's lazy probe asks one question: would a match starting one byte
 later run longer than the one in hand? It answered by hashing the four bytes at
@@ -615,6 +660,8 @@ for the finder pass itself, not for the decisions it makes inside it, so the
 rung keeps its parse.
 
 ## Wider steps in the match copy
+
+*Superseded: both copies are `LZ4_decompress_safe`'s now (9e2d144).*
 
 Both LZ decoders copy a long match eight bytes at a store once the distance is
 past sixteen, because a step wider than the distance would read bytes the same
@@ -701,6 +748,9 @@ its own detection and test surface.
 it the default-block numbers are the only ones the script can produce.
 
 ## The page lazy probe measured its match a byte at a time
+
+*Superseded: page LZ is one LZ4 call; the probe knobs went with `src/lz2.c`
+in 9e2d144.*
 
 The lazy pass on a page-sized block weighs the match one byte ahead against the
 one it already has, and weighing it means walking its whole length from four
@@ -802,6 +852,9 @@ in the README is regenerated with `build/blkstat` and reports the trial share,
 which is what the cap change moved.
 
 ## The two macro tables, re-read on the shipped scripts
+
+*Superseded: the README tables were regenerated after BSM1 landed (7c8e8e4,
+32bb57b) and carry the current rows.*
 
 Nothing in the library changed here. `tests/benchmarks/silesia.sh` and
 `tests/benchmarks/bench_pareto.sh` were run on the tree as it stands -- with
@@ -1047,6 +1100,9 @@ table-driven decoder.
 
 ## The parked fast-form diff: why gating it is not a one-line fix
 
+*Superseded: the fast wire form and its decoder were removed in 9e2d144, so
+the gate fix this section weighs was never needed.*
+
 The parked work (tagged table epochs, the greedy fast form, page headers)
 was taken apart again to answer three questions, and two of the three
 answers are "no" for a reason worth writing down.
@@ -1094,6 +1150,9 @@ The diff itself is unchanged and still parked: the gate fix and the stage
 probes used here were scratch and are not landed.
 
 ## Where a default-level block spends its cycles
+
+*Supersedes the block profile under "What is left in a trial, and in the page
+finder": the v2 column here is the current split.*
 
 The block stats carried five brackets -- the ASCII gate, the attempt-order
 sample, the pricing pass, the trials and the match-finder stages -- and a
@@ -1227,6 +1286,9 @@ no lever left there either -- which is the answer this round produced, and the
 reason the last four candidates were refused rather than shipped.
 
 ## The decode round that produced no second speedup
+
+*Repeats the CLI buffer figures from "The CLI's own I/O is part of the wall
+clock"; the two rounds agree.*
 
 The goal for this round was twice the single-stream decode rate. The profile
 that opened it said the tile path was not where any of it could come from:
@@ -1678,6 +1740,10 @@ it a caller should land on.
 
 ## The fixed-distance form, its tight decoder, and the whole-frame fast paths
 
+*Superseded: the fixed-distance form was removed in 9e2d144. FLAT7, REPACK,
+RLE1, f64fast, DPCM1, MRD and BSM1 are the live whole-frame paths; the first
+half of this section repeats the fast-form measurement above.*
+
 Removing the repeat-distance cache from the fast form settled a debate that had
 run through the page work: the cache coded a recent distance as one byte, but
 the test for it sat on every command and its escape had to be carved out of the
@@ -1734,6 +1800,8 @@ tests/benchmarks/, so this section records the format, the gate and the reason
 rather than quoting rates as project figures.
 
 ## The token decoder gets a trusted region too
+
+*Superseded: the token decoder went with `src/lz.c` in 9e2d144.*
 
 The token form's decoder (`zpse_lz_decode`, then in `src/lz.c`, later removed)
 was the last command loop still written as a chain of per-field checks. Its
@@ -1800,6 +1868,9 @@ measurement came from a temporary harness and was never checked in as a script
 under tests/benchmarks/, so no figure from it is quoted in the README.
 
 ## Committing the fast form in the finder-first pass
+
+*Superseded: LZ2 was removed in 9e2d144 and the finder-first experiment never
+landed.*
 
 The finder-first commit in `block.c` (around line 5729) runs before the sweep and
 the tile stages have priced anything, so whatever it commits wins the block
@@ -1994,6 +2065,9 @@ reach is the host's noise, quoted here so the other ±1 to 2 percent figures in
 this file can be read against it.
 
 ## The transform extension prototypes, verified but not integrated
+
+*Superseded: `src/txf` carries four of these under transform IDs 12-15, and
+BSM1 ships the whole-frame form (53a379f).*
 
 The one substantive deliverable of this campaign was a set of typed transforms,
 built and checked but never wired into the codec. Fourteen length-preserving

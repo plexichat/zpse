@@ -1,4 +1,4 @@
-/* ZPSE transform extension -- ID 12, BITSHUFFLE_16.
+/* ZPSE transform extension -- ID 15, BITSHUFFLE_16.
  *
  * Portable scalar reference + SSE2 / SSSE3 / AVX2 paths with runtime
  * dispatch. All paths are byte-for-byte identical to the scalar oracle.
@@ -7,8 +7,7 @@
  *
  * Build note: function-target attributes let the SIMD bodies compile even
  * when the TU is built without -mssse3/-mavx2 (the same pattern as
- * S:\coding\zpse\src\vector.c). The integration agent may swap
- * zpse_bs16_cpu_caps() for zpse_cpu_caps() from zpse/vector.h; the bit
+ * src/vector.c). The module may use zpse_cpu_caps() from zpse/vector.h; the bit
  * layout (SSE2=1, SSSE3=2, AVX2=4) is identical.
  */
 
@@ -20,7 +19,8 @@
 #endif
 
 /* out_len = n + (0..15), so widths above UINT32_MAX-15 would wrap the size
- * computation. Real codec blocks are <= 64 KiB; reject the impossible case. */
+ * computation. Real codec blocks are <= ZPSE_MAX_BLOCK_SIZE (256 KiB);
+ * reject the impossible case. */
 #define BS16_VALID_N(n) ((n) <= 0xFFFFFFF0u)
 
 /* ---- Architecture / target-attribute plumbing -------------------------- */
