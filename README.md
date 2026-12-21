@@ -290,9 +290,10 @@ entropy pass turns 2.28:1 into 2.42:1.
 The page encoder's scratch is sized for the page, not for the largest block
 the dispatcher admits: the text-LZ hash table and the stronger parse's staging
 follow the block, so a 4 KiB page needs about 20 KiB of `tstage` instead of
-320 KiB. That is what lets a page store hold a page-sized encoder arena. The
-bill is the level-9 text page above: 1.2% more bytes at 4096, 0.26% at 16384,
-and nothing at all at levels 1-7 or at 64 KiB blocks.
+320 KiB. The arena itself is unchanged here -- a page-sized encoder arena is
+D3's page family, and this change only removes the reason its `tstage` had to
+be 320 KiB. The bill is the text page above: up to 1.2% more bytes at 4096,
+0.26% at 16384, and nothing at levels 1-4 or at 64 KiB blocks.
 
 The honest decode result: because most content pages take the ladder, the
 **mixed-corpus decode rate is about 1.9 GB/s, not 5 GB/s**. The 9 GB/s FLAT
@@ -374,12 +375,15 @@ or differ by a handful of bytes rather than strictly shrinking, and four cases
 other direction. Level 9 is the only rung that offers the entropy pass, and it
 costs about 6% of the level-8 encode rate on this corpus.
 
-On pages, level 9 is also where the page-floor change costs ratio: the LZ
+On pages, the page-floor change costs ratio wherever the finder runs: the LZ
 hash table is sized from the block instead of from the largest block the
-dispatcher admits, so a 4096-byte text page writes 1.2% more bytes than it
-did before and a 16384-byte block 0.26% more. Levels 1-7 and every block of
-64 KiB are bit-identical; the parity digest moved with that change on purpose
-(5484F2CC920B5A93 -> 1E645E7D89D1C466).
+dispatcher admits, so a 4096-byte text page writes up to 1.2% more bytes than
+it did before at level 9 and a 16384-byte block up to 0.26%. Levels 1-4 write
+no LZ form and are unchanged at any size; levels 5-9 are bit-identical for
+blocks of 32 KiB and above, and every 64 KiB block is unchanged at every
+level. Below 32 KiB the LZ stream can differ at any level from 5 up, because
+both parses' tables shrink with the block. The parity digest moved with that
+change on purpose (5484F2CC920B5A93 -> 1E645E7D89D1C466).
 
 ## Parallel frames
 

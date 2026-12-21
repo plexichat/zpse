@@ -169,12 +169,14 @@ static uint32_t tl_parse_f0(const uint8_t *s, uint32_t n, uint8_t *dst,
  * positions than slots. The maximum is the old flat size, so a 64 KiB block
  * keeps the exact table it had and its stream is unchanged.
  *
- * The price is paid at level 9 on text pages, where the stronger parse's
- * table is the one that shrinks: a 4096-byte page writes 1.2% more bytes and
- * a 16384-byte block 0.26% more (tests/suites/test_parity.c's text corpus,
- * the only two cases that move). Levels 1-7 and every block of 64 KiB are
- * bit-identical, and the parity digest moved with this change on purpose:
- * 5484F2CC920B5A93 -> 1E645E7D89D1C466.
+ * The price is paid wherever the finder runs on a block under 32 KiB, where
+ * both tables shrink: on the text corpus a 4096-byte page writes up to 1.2%
+ * more bytes at level 9 and a 16384-byte block up to 0.26%, and levels 5-8
+ * move too (same length on some shapes, different bytes on others). Levels
+ * 1-4 write no LZ form and are unchanged at any size; levels 5-9 are
+ * bit-identical for blocks of 32 KiB and above, and every 64 KiB block is
+ * unchanged at every level. The parity digest moved with this change on
+ * purpose: 5484F2CC920B5A93 -> 1E645E7D89D1C466.
  *
  * `t` is TL_TABLE_MAX(n) bytes of hash table followed by TL_STAGE_MAX(n)
  * bytes of staging for the stronger parse's output. */
