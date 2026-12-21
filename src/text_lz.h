@@ -192,8 +192,14 @@ static uint32_t tl_stage_max(uint32_t n)
     return n + n / 255u + 16u;
 }
 
+/* The staging space the arena provides after the largest table: tstage is
+ * 320 KiB and the level-9 table is 256 KiB of it. The block-dependent bound
+ * is capped by it too -- a 64 KiB block's worst case is 65,809 bytes, 273
+ * more than the region, and the LZ_FAST path forwards the caller's out_cap
+ * rather than blk_budget(), so the cap alone does not bound it. */
 #define TL_TABLE_MAX(n) (4u << tl_bits((n), 16u))
 #define TL_STAGE_MAX(n) (tl_stage_max(n))
+#define TL_STAGE_BYTES (65536u)
 
 static uint32_t text_lz_encode(const uint8_t *s,uint32_t n,uint8_t *dst,
                                uint32_t cap,uint8_t *t,unsigned level)
@@ -208,7 +214,8 @@ static uint32_t text_lz_encode(const uint8_t *s,uint32_t n,uint8_t *dst,
     fill = level >= 9u ? 3u : 2u;
     sbits = tl_bits(n, 16u);
     stage = 4u << sbits;
-    scap = cap < TL_STAGE_MAX(n) ? cap : TL_STAGE_MAX(n);
+    scap = TL_STAGE_MAX(n) < TL_STAGE_BYTES ? TL_STAGE_MAX(n) : TL_STAGE_BYTES;
+    if (cap < scap) scap = cap;
     strong = tl_parse(s,n,t+stage,scap,t,5,sbits,1,(int)fill);
     if (strong != 0u && (base == 0u || strong < base)) {
         memcpy(dst, t+stage, strong);
