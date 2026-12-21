@@ -5,17 +5,20 @@
  *
  *   [0..3]   magic "BSM1" (little-endian u32)
  *   [4]      version = 1
- *   [5]      flags: bit0 = CRC32C of the original bytes is stored
- *   [6..7]   bitshuffle chunk size in KiB (u16 LE; 64 = the default)
+ *   [5]      flags: bit0 = a CRC32C of the payload is stored (always set)
+ *   [6..7]   bitshuffle chunk size in KiB (u16 LE; 32 = the default)
  *   [8..11]  original length n (u32 LE)
- *   [12..15] CRC32C of the original bytes (0 when bit0 is clear)
+ *   [12..15] CRC32C of the LZ4 payload (bytes 16..end), not of the original
+ *            bytes, so the decoder can reject a corrupt payload before it
+ *            decompresses anything
  *   [16..]   LZ4 block of the bitshuffled native bytes
  *
- * The bitshuffle is applied independently to each whole 64 KiB chunk of the
- * input; a short tail is copied verbatim. n is therefore length-preserving
- * and the decoder needs no side metadata beyond n. Decode is one LZ4 pass
- * into a scratch buffer followed by one bitshuffle inverse straight into the
- * caller's output -- no block directory, no per-segment transform machinery.
+ * The bitshuffle is applied independently to each whole chunk of the input;
+ * a short tail is copied verbatim. n is therefore length-preserving and the
+ * decoder needs no side metadata beyond n. Decode is one LZ4 pass into the
+ * caller's output followed by one bitshuffle inverse per chunk, in place
+ * through a caller-supplied stage -- no block directory, no per-segment
+ * transform machinery.
  */
 
 #include <stddef.h>
