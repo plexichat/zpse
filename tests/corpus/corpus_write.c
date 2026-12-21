@@ -94,9 +94,11 @@ static int make_dir(const char *path)
         return 2;
     }
     memcpy(buf, path, n + 1);
+#if defined(_WIN32)
     /* A UNC path names a server and a share before any directory, and neither
      * "\\server" nor "\\server\share" is a directory that can be created: the
-     * walk starts below the share. */
+     * walk starts below the share. Windows only: on POSIX a leading "//" is
+     * just a path, and the full component walk is what creates it. */
     if (n >= 2 && (path[0] == '/' || path[0] == '\\') &&
         (path[1] == '/' || path[1] == '\\')) {
         size_t seps = 0;
@@ -106,6 +108,7 @@ static int make_dir(const char *path)
         }
         start = i;
     }
+#endif
     for (i = start; i <= n; i++) {
         char sep = buf[i];
 
