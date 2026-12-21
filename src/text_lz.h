@@ -173,10 +173,11 @@ static uint32_t tl_parse_f0(const uint8_t *s, uint32_t n, uint8_t *dst,
  * both tables shrink: on the text corpus a 4096-byte page writes up to 1.2%
  * more bytes at level 9 and a 16384-byte block up to 0.26%, and levels 5-8
  * move too (same length on some shapes, different bytes on others). Levels
- * 1-4 write no LZ form and are unchanged at any size; levels 5-9 are
- * bit-identical for blocks of 32 KiB and above, and every 64 KiB block is
- * unchanged at every level. The parity digest moved with this change on
- * purpose: 5484F2CC920B5A93 -> 1E645E7D89D1C466.
+ * 5-7 are bit-identical for blocks of 32 KiB and above, levels 8-9 only at
+ * 64 KiB (tl_bits(32768, 16) is 15, not 16), and levels 1-4 are unchanged
+ * unless ZPSE_ENC_LZ_FAST is set, in which case they follow the level 5-7
+ * rule. The parity digest moved with this change on purpose:
+ * 5484F2CC920B5A93 -> 1E645E7D89D1C466.
  *
  * `t` is TL_TABLE_MAX(n) bytes of hash table followed by TL_STAGE_MAX(n)
  * bytes of staging for the stronger parse's output. */

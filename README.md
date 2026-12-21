@@ -378,11 +378,11 @@ costs about 6% of the level-8 encode rate on this corpus.
 On pages, the page-floor change costs ratio wherever the finder runs: the LZ
 hash table is sized from the block instead of from the largest block the
 dispatcher admits, so a 4096-byte text page writes up to 1.2% more bytes than
-it did before at level 9 and a 16384-byte block up to 0.26%. Levels 1-4 write
-no LZ form and are unchanged at any size; levels 5-9 are bit-identical for
-blocks of 32 KiB and above, and every 64 KiB block is unchanged at every
-level. Below 32 KiB the LZ stream can differ at any level from 5 up, because
-both parses' tables shrink with the block. The parity digest moved with that
+it did before at level 9 and a 16384-byte block up to 0.26%. Levels 5-7 are
+bit-identical for blocks of 32 KiB and above, levels 8-9 only at 64 KiB, and
+levels 1-4 are unchanged unless `ZPSE_ENC_LZ_FAST` is set, in which case they
+follow the level 5-7 rule. Below those sizes the LZ stream can differ at any
+level from 5 up, because both parses' tables shrink with the block. The parity digest moved with that
 change on purpose (5484F2CC920B5A93 -> 1E645E7D89D1C466).
 
 ## Parallel frames
