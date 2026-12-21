@@ -1050,6 +1050,8 @@ static int wzb_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
 typedef struct {
     char name[24];
     size_t in, in_z[5], out[5];
+    size_t pair_in, pair_out[2];
+    int pair_rows;
     double enc[5], dec[5];
     int n, ns[5];
 } Group;
@@ -1084,7 +1086,8 @@ static int run_files(int argc, char **argv)
     char line[1200];
     WholeCodec k[5];
     Group grp[12];
-    int ngrp = 0, rows = 0, fails = 0, wins = 0;
+    int ngrp = 0, rows = 0, fails = 0, wins = 0, pair_rows = 0;
+    size_t pair_in = 0, pair_out[2] = { 0, 0 };
     size_t gin = 0, gin_z[5] = { 0, 0, 0, 0, 0 },
            gout[5] = { 0, 0, 0, 0, 0 };
     double gen[5] = { 0, 0, 0, 0, 0 }, gdec[5] = { 0, 0, 0, 0, 0 };
@@ -1150,14 +1153,21 @@ static int run_files(int argc, char **argv)
         double sp_e[5] = { 0, 0, 0, 0, 0 }, sp_d[5] = { 0, 0, 0, 0, 0 };
         char rb[5][16], gb[24], form[8] = "-";
 
-        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        path[0] = 0;
         if (sscanf(line, "%23s %63s %1023[^\n]", gname, label, path) != 3) {
-            size_t plen = strlen(path);
-            while (plen && (path[plen - 1] == '\r' || path[plen - 1] == ' '))
-                path[--plen] = 0;
             printf("manifest: unreadable line: %s", line);
             fails++;
             continue;
+        }
+        {
+            /* The path is the rest of the line, so it may contain
+             * spaces; only the line ending and trailing blanks are
+             * trimmed. */
+            size_t plen = strlen(path);
+
+            while (plen && (path[plen - 1] == '\r' ||
+                   path[plen - 1] == ' '))
+                path[--plen] = 0;
         }
         in = read_whole(path, &n);
         if (!in) {
@@ -1235,6 +1245,10 @@ static int run_files(int argc, char **argv)
             snprintf(gb, sizeof gb, "%+.1f%%",
                      100.0 * (double)cn[0] / (double)cn[1] - 100.0);
             if (cn[0] < cn[1]) wins++;
+            pair_in += n;
+            pair_out[0] += cn[0];
+            pair_out[1] += cn[1];
+            pair_rows++;
         } else {
             snprintf(gb, sizeof gb, "-");
         }
@@ -1261,6 +1275,12 @@ static int run_files(int argc, char **argv)
             for (z = 0; z < 5; z++) {
                 grp[g].out[z] += cn[z];
                 if (cn[z]) grp[g].in_z[z] += n;
+                if (z == 0 && cn[0] && cn[1]) {
+                    grp[g].pair_in += n;
+                    grp[g].pair_out[0] += cn[0];
+                    grp[g].pair_out[1] += cn[1];
+                    grp[g].pair_rows++;
+                }
                 if (cn[z]) {
                     grp[g].enc[z] += sp_e[z];
                     grp[g].dec[z] += sp_d[z];
@@ -1285,9 +1305,9 @@ static int run_files(int argc, char **argv)
             else
                 snprintf(rb[z], sizeof rb[z], "-");
         }
-        if (grp[g].out[0] && grp[g].out[1])
+        if (grp[g].pair_out[0] && grp[g].pair_out[1])
             snprintf(gb, sizeof gb, "%+.1f%%",
-                     100.0 * (double)grp[g].out[0] / (double)grp[g].out[1] -
+                     100.0 * (double)grp[g].pair_out[0] / (double)grp[g].pair_out[1] -
                          100.0);
         else
             snprintf(gb, sizeof gb, "-");
@@ -1304,17 +1324,17 @@ static int run_files(int argc, char **argv)
             else
                 snprintf(rb[z], sizeof rb[z], "-");
         }
-        if (gout[0] && gout[1])
+        if (pair_out[0] && pair_out[1])
             snprintf(gb, sizeof gb, "%+.1f%%",
-                     100.0 * (double)gout[0] / (double)gout[1] - 100.0);
+                     100.0 * (double)pair_out[0] / (double)pair_out[1] - 100.0);
         else
             snprintf(gb, sizeof gb, "-");
         printf("| **all** | %d | %llu | %s | %s | %s | %s | %s | %s |\n",
                rows, (unsigned long long)gin, rb[0], rb[1], gb, rb[2], rb[3],
                rb[4]);
-        printf("\nzpse is smaller than zstd on %d of %d cases; overall gap "
-               "%s over %llu bytes\n", wins, rows, gb,
-               (unsigned long long)gin);
+        printf("\nzpse is smaller than zstd on %d of %d comparable cases; overall gap "
+               "%s over %llu bytes\n", wins, pair_rows, gb,
+               (unsigned long long)pair_in);
         printf("\nspeed, mean MB/s of uncompressed bytes across the cases:\n");
         printf("| codec | encode | decode |\n|---|---:|---:|\n");
         for (z = 0; z < 5; z++) {

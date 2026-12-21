@@ -24,8 +24,8 @@
 #   CC=gcc          compiler for corpus_write and the harness
 #
 # Nothing is written to the repository. A missing rival runtime is skipped
-# with a line, never reported as zero. Exit 0 unless a build or a corpus
-# step failed.
+# with a line, never reported as zero. Exit 0 unless a build, a corpus step
+# or a codec row failed -- the report is printed either way.
 set -uo pipefail
 
 # Native Windows gcc cannot read /c/... paths: every path handed to the
@@ -191,17 +191,24 @@ done
     echo
     echo '```'
 } >>"$out"
+file_rc=0
 if [ "$nfile" -gt 0 ]; then
     "$(wpath "$work/benchcol$exe")" list "$(wpath "$manifest")" "$REPS" 0 \
-        "$BLK_KB" >>"$out" 2>&1 || fail "benchcol file mode"
+        "$BLK_KB" >>"$out" 2>&1 || file_rc=1
 else
     echo 'no files: corpus generation only' >>"$out"
 fi
 echo '```' >>"$out"
 
+# The FAILED rows live in the report, so print it before deciding the exit
+# status: a run that failed a codec still has to show what it measured.
 cat "$out"
 echo
 echo "frontier: report written to $out"
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     cat "$out" >>"$GITHUB_STEP_SUMMARY"
+fi
+if [ "$file_rc" -ne 0 ]; then
+    echo "frontier: a codec row failed (see the FAILED rows above)" >&2
+    exit 1
 fi
