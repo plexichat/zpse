@@ -103,7 +103,8 @@ static int bs16_case(unsigned *checks)
         }
     }
 
-#if defined(__GNUC__) && !defined(__clang__) && defined(_WIN32)
+#if defined(__GNUC__) && !defined(__clang__) && defined(_WIN32) && \
+    !defined(ZPSE_BS16_ALLOW_AVX2_STACK32)
     /* gcc on Windows cannot align the 32-byte stack slot the AVX2 kernel's
      * spills need (include/zpse/hot.h), so that kernel must not be
      * advertised here: if it is, the calls above fault on a frame that lands
