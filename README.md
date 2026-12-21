@@ -287,6 +287,13 @@ monotonic on pages as it is elsewhere. `LZ_FAST` (`-F`) and `ZPSE_ENC_HUF` remai
 live encoder options. The ratios above reflect that split -- level 9's
 entropy pass turns 2.28:1 into 2.42:1.
 
+The page encoder's scratch is sized for the page, not for the largest block
+the dispatcher admits: the text-LZ hash table and the stronger parse's staging
+follow the block, so a 4 KiB page needs about 20 KiB of `tstage` instead of
+320 KiB. That is what lets a page store hold a page-sized encoder arena. The
+bill is the level-9 text page above: 1.2% more bytes at 4096, 0.26% at 16384,
+and nothing at all at levels 1-7 or at 64 KiB blocks.
+
 The honest decode result: because most content pages take the ladder, the
 **mixed-corpus decode rate is about 1.9 GB/s, not 5 GB/s**. The 9 GB/s FLAT
 kernels are reached on constant, zero and low-alphabet pages (the zram pages
@@ -366,6 +373,13 @@ or differ by a handful of bytes rather than strictly shrinking, and four cases
 5-9 than at 4, which is the same property the suite's own sizes pin in the
 other direction. Level 9 is the only rung that offers the entropy pass, and it
 costs about 6% of the level-8 encode rate on this corpus.
+
+On pages, level 9 is also where the page-floor change costs ratio: the LZ
+hash table is sized from the block instead of from the largest block the
+dispatcher admits, so a 4096-byte text page writes 1.2% more bytes than it
+did before and a 16384-byte block 0.26% more. Levels 1-7 and every block of
+64 KiB are bit-identical; the parity digest moved with that change on purpose
+(5484F2CC920B5A93 -> 1E645E7D89D1C466).
 
 ## Parallel frames
 

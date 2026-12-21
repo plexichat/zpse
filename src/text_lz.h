@@ -40,8 +40,8 @@ static inline uint32_t tl_parse(const uint8_t *s, uint32_t n, uint8_t *dst,
     memset(table,0,(fill==3?4u:2u)<<bits);
     while (i+12 <= n) {
         uint32_t h=2*tl_hash(s+i,width,bits), r=zpse_load_u16le(table+h);
-        uint32_t prev=fill==3?zpse_load_u16le(table+h+131072):0;
-        if (fill==3) zpse_store_u16le(table+h+131072,(uint16_t)r);
+        uint32_t prev=fill==3?zpse_load_u16le(table+h+(2u<<bits)):0;
+        if (fill==3) zpse_store_u16le(table+h+(2u<<bits),(uint16_t)r);
         zpse_store_u16le(table+h,(uint16_t)i);
         if (zpse_load_u32le(s+r) != zpse_load_u32le(s+i)) {
             i+=stride;
@@ -101,14 +101,14 @@ static inline uint32_t tl_parse(const uint8_t *s, uint32_t n, uint8_t *dst,
  * still calls the generic form for every other level. tests/suites/test_parity
  * pins the three-build digest. */
 static uint32_t tl_parse_f0(const uint8_t *s, uint32_t n, uint8_t *dst,
-                            uint32_t cap, uint8_t *table)
+                            uint32_t cap, uint8_t *table, unsigned bits)
 {
     uint32_t a = 0, i = 1, count = 0;
     uint8_t *p = dst + 8;
 
-    memset(table, 0, 2u << 15);
+    memset(table, 0, 2u << bits);
     while (i + 12 <= n) {
-        uint32_t h = 2u * tl_hash(s + i, 5, 15);
+        uint32_t h = 2u * tl_hash(s + i, 5, bits);
         uint32_t r = zpse_load_u16le(table + h);
         zpse_store_u16le(table + h, (uint16_t)i);
         if (zpse_load_u32le(s + r) != zpse_load_u32le(s + i)) {
@@ -156,27 +156,62 @@ static uint32_t tl_parse_f0(const uint8_t *s, uint32_t n, uint8_t *dst,
  * stronger parse as well and keep whichever stream is smaller, so a deeper
  * level can never write more bytes than a shallower one -- a greedy parser is
  * not monotone in its own search effort, so the ladder's ordering is made true
- * by construction here rather than hoped for from the parameters.
+ * by construction here rather than hoped for from the parameters. */
+
+/* The hash table and the stronger parse's staging are sized from the block,
+ * not from the largest block the dispatcher admits. A slot is only ever
+ * written by a position the block has, so a 4096-byte page needs 12 bits of
+ * table, not 16: the 256 KiB the level-8/9 parse used to memset for a page
+ * was 64 times the block.
  *
- * `t` is >= 320 KiB of scratch: the hash table (up to 256 KiB) followed by
- * 64 KiB of staging for the stronger parse's output. */
-#define TL_TABLE_BYTES (4u << 16)
-#define TL_STAGE_BYTES (65536u)
+ * The minimum is 8 bits (512 bytes): the parse's own 12-byte lookahead bounds
+ * the useful table at n, and below 8 bits a 16-byte block would have more
+ * positions than slots. The maximum is the old flat size, so a 64 KiB block
+ * keeps the exact table it had and its stream is unchanged.
+ *
+ * The price is paid at level 9 on text pages, where the stronger parse's
+ * table is the one that shrinks: a 4096-byte page writes 1.2% more bytes and
+ * a 16384-byte block 0.26% more (tests/suites/test_parity.c's text corpus,
+ * the only two cases that move). Levels 1-7 and every block of 64 KiB are
+ * bit-identical, and the parity digest moved with this change on purpose:
+ * 5484F2CC920B5A93 -> 1E645E7D89D1C466.
+ *
+ * `t` is TL_TABLE_MAX(n) bytes of hash table followed by TL_STAGE_MAX(n)
+ * bytes of staging for the stronger parse's output. */
+static unsigned tl_bits(uint32_t n, unsigned max_bits)
+{
+    unsigned b = 8u;
+    while ((1u << b) < n && b < max_bits) b++;
+    return b;
+}
+
+/* The most the parse can write for n bytes: one literal run, its extension
+ * bytes and the 8-byte header, rounded up. LZ4's own worst case. */
+static uint32_t tl_stage_max(uint32_t n)
+{
+    return n + n / 255u + 16u;
+}
+
+#define TL_TABLE_MAX(n) (4u << tl_bits((n), 16u))
+#define TL_STAGE_MAX(n) (tl_stage_max(n))
 
 static uint32_t text_lz_encode(const uint8_t *s,uint32_t n,uint8_t *dst,
                                uint32_t cap,uint8_t *t,unsigned level)
 {
-    uint32_t base, strong, scap;
-    unsigned fill;
+    uint32_t base, strong, scap, stage;
+    unsigned fill, bits, sbits;
 
     if (cap<9) return 0;
-    base = tl_parse_f0(s,n,dst,cap,t);
+    bits = tl_bits(n, 15u);
+    base = tl_parse_f0(s,n,dst,cap,t,bits);
     if (level < 8u) return base;
     fill = level >= 9u ? 3u : 2u;
-    scap = cap < TL_STAGE_BYTES ? cap : TL_STAGE_BYTES;
-    strong = tl_parse(s,n,t+TL_TABLE_BYTES,scap,t,5,16,1,(int)fill);
+    sbits = tl_bits(n, 16u);
+    stage = 4u << sbits;
+    scap = cap < TL_STAGE_MAX(n) ? cap : TL_STAGE_MAX(n);
+    strong = tl_parse(s,n,t+stage,scap,t,5,sbits,1,(int)fill);
     if (strong != 0u && (base == 0u || strong < base)) {
-        memcpy(dst, t+TL_TABLE_BYTES, strong);
+        memcpy(dst, t+stage, strong);
         return strong;
     }
     return base;
