@@ -244,6 +244,33 @@ static int enc_flags_ok(uint32_t enc_flags)
     return lvl <= 9u;
 }
 
+/* Which arena family a call gets. A block of at most ZPSE_BLOCK_SHORT_MAX
+ * cannot reach past the page layout's regions, so a page store may hand over
+ * the page arena instead of the full one; anything larger takes the full
+ * layout. A caller who always passes the full arena gets the same bytes
+ * either way -- the page regions are a strict subset, and every cap the
+ * encoder is given still comes from src/block.c's own budget rules, never
+ * from a region's physical size. */
+static int api_encoder_init(ZpseEncoder *e, void *arena, uint32_t n)
+{
+    if (n <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+        return zpse_encoder_init_page(e, arena, (size_t)ZPSE_ENC_PAGE_ARENA_SIZE);
+    }
+    return zpse_encoder_init(e, arena, (size_t)ZPSE_ENC_ARENA_SIZE);
+}
+
+/* Decode has no block size in hand before it parses the header, but it does
+ * have the caller's output capacity, and the block decoder refuses to
+ * produce more than that. A capacity of one page therefore bounds the block
+ * to one page. */
+static int api_decoder_init(ZpseDecoder *d, void *arena, uint32_t out_cap)
+{
+    if (out_cap <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+        return zpse_decoder_init_page(d, arena, (size_t)ZPSE_DEC_PAGE_ARENA_SIZE);
+    }
+    return zpse_decoder_init(d, arena, (size_t)ZPSE_DEC_ARENA_SIZE);
+}
+
 int zpse_compress_block(const uint8_t *in, uint32_t n,
                         uint8_t *out, uint32_t out_cap,
                         uint32_t *out_len_out,
@@ -273,7 +300,7 @@ int zpse_compress_block_ex(const uint8_t *in, uint32_t n,
     if (!enc_flags_ok(enc_flags)) {
         return ZPSE_BAD_ARG;
     }
-    rc = zpse_encoder_init(&enc, enc_arena, (size_t)ZPSE_ENC_ARENA_SIZE);
+    rc = api_encoder_init(&enc, enc_arena, n);
     if (rc != ZPSE_OK) {
         return rc;
     }
@@ -314,7 +341,7 @@ int zpse_decompress_block_ex(const uint8_t *in, uint32_t in_len,
     if (in_len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_TRUNCATED;
     }
-    rc = zpse_decoder_init(&dec, dec_arena, (size_t)ZPSE_DEC_ARENA_SIZE);
+    rc = api_decoder_init(&dec, dec_arena, out_cap);
     if (rc != ZPSE_OK) {
         return rc;
     }
@@ -479,7 +506,7 @@ int zpse_compress_frame_ex(const uint8_t *in, size_t n,
     if (zpse_whole_frame_try(in, n, out, out_cap, out_len_out, enc_flags)) {
         return ZPSE_OK;
     }
-    rc = zpse_encoder_init(&enc, enc_arena, (size_t)ZPSE_ENC_ARENA_SIZE);
+    rc = api_encoder_init(&enc, enc_arena, nominal_block_size);
     if (rc != ZPSE_OK) {
         return rc;
     }
