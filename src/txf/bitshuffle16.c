@@ -43,7 +43,7 @@
  *
  * -DZPSE_BS16_ALLOW_AVX2_STACK32=1 overrides it for a host whose compiler
  * does align the slot (clang and MSVC on this tree do). */
-#if defined(__GNUC__) && defined(_WIN32) && \
+#if defined(__GNUC__) && !defined(__clang__) && defined(_WIN32) && \
     !defined(ZPSE_BS16_ALLOW_AVX2_STACK32)
 #define ZPSE_BS16_AVX2_STACK32 0
 #else

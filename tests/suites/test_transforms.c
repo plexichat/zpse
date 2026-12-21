@@ -1,10 +1,15 @@
 /* Every transform id against the scalar definition of the format.
  *
- * The encoder only ever emits ids 0 (RAW_BYTES), 1 (DELTA8) and 6
- * (TRANSPOSE_16), so the other nine transform shapes are reachable only
- * from streams another encoder produced -- and nothing in the tree tested
- * them: no suite called zpse_transform_forward or zpse_transform_inverse at
- * all. This is that test.
+ * The encoder emits ids 0 (RAW_BYTES), 1 (DELTA8), 3-6 (the plain
+ * transposes) and 7-10 (the delta transposes); ids 2 and 11 are reachable
+ * only from streams another encoder produced -- and nothing in the tree
+ * tested them: no suite called zpse_transform_forward or
+ * zpse_transform_inverse at all. This is that test.
+ *
+ * It also covers BITSHUFFLE_16 (id 15), which the block path and the
+ * whole-frame BSM1 form both call: zpse_bs16_forward/inverse dispatch to a
+ * per-ISA kernel at runtime, and no suite called them, so a kernel that
+ * faults on one toolchain was invisible to the whole suite set.
  *
  * The reference is computed here from the definition and never calls the
  * library: plane s holds the input bytes at positions s, s+w, s+2w, ...
@@ -19,6 +24,9 @@
 
 #include "zpse/zpse.h"
 #include "zpse/transform.h"
+/* The bitshuffle module is private to src/txf and not on the suite's include
+ * path; the suite reaches it the way it reaches the corpus headers. */
+#include "../../src/txf/bitshuffle16.h"
 
 #define MAXN 65536u
 
@@ -44,6 +52,70 @@ static uint8_t rnd(void)
 {
     rng = rng * UINT32_C(1664525) + UINT32_C(1013904223);
     return (uint8_t)(rng >> 24);
+}
+
+/* BITSHUFFLE_16: both directions against the scalar oracle, at the AVX2
+ * lane widths and around them, four times each. The repeat is the point --
+ * the fault this case exists for depends on where the frame lands, so a
+ * single call can pass by luck. */
+static int bs16_case(unsigned *checks)
+{
+    static const uint32_t sizes[] = {
+        8u, 16u, 24u, 32u, 48u, 64u, 96u, 128u, 192u, 256u, 1024u, 4096u,
+        65536u
+    };
+    static uint8_t fwd[MAXN + 64];
+    static uint8_t sca[MAXN + 64];
+    static uint8_t back[MAXN + 64];
+    unsigned k, rep;
+    int fails = 0;
+
+    for (k = 0; k < (unsigned)(sizeof sizes / sizeof sizes[0]); k++) {
+        uint32_t n = sizes[k];
+        uint32_t i;
+
+        for (i = 0; i < n; i++) {
+            in[i] = (uint8_t)((i * 7u) ^ (i >> 9));
+        }
+        for (rep = 0; rep < 4u; rep++) {
+            memset(fwd, 0xA5, sizeof fwd);
+            memset(sca, 0x5A, sizeof sca);
+            memset(back, 0x3C, sizeof back);
+            if (zpse_bs16_forward(in, n, fwd, (uint32_t)sizeof fwd) != 0 ||
+                zpse_bs16_forward_scalar(in, n, sca,
+                                         (uint32_t)sizeof sca) != 0) {
+                printf("FAIL bs16 n=%u: forward rc\n", n);
+                fails++;
+                continue;
+            }
+            (*checks)++;
+            if (memcmp(fwd, sca, n) != 0) {
+                printf("FAIL bs16 n=%u: forward differs from the scalar oracle\n",
+                       n);
+                fails++;
+            }
+            if (zpse_bs16_inverse(fwd, n, back, (uint32_t)sizeof back) != 0 ||
+                memcmp(back, in, n) != 0) {
+                printf("FAIL bs16 n=%u: inverse does not rebuild the input\n", n);
+                fails++;
+            }
+            (*checks)++;
+        }
+    }
+
+#if defined(__GNUC__) && !defined(__clang__) && defined(_WIN32)
+    /* gcc on Windows cannot align the 32-byte stack slot the AVX2 kernel's
+     * spills need (include/zpse/hot.h), so that kernel must not be
+     * advertised here: if it is, the calls above fault on a frame that lands
+     * 16-mod-32. This is the guard that keeps it unreachable. */
+    (*checks)++;
+    if ((zpse_bs16_cpu_caps() & 4u) != 0u) {
+        printf("FAIL bs16: AVX2 advertised on a toolchain that cannot align "
+               "its spill slot\n");
+        fails++;
+    }
+#endif
+    return fails;
 }
 
 int main(void)
@@ -178,6 +250,8 @@ int main(void)
             }
         }
     }
+
+    fails += bs16_case(&checks);
 
     if (fails == 0) {
         printf("TRANSFORMS: ALL OK (%u checks)\n", checks);
