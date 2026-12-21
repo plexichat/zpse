@@ -8,8 +8,10 @@
 # everything into one summary.
 name: bench-levels
 
+# Main only: a pull request needs the suites to pass, not a benchmark table.
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:

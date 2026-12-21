@@ -12,8 +12,12 @@
 # numbers did; the raw run is kept as an artifact for diffing.
 name: bench-columnar
 
+# Main only: a pull request needs the suites to pass, not a benchmark table.
+# Every workflow that fires on a PR queues jobs behind the same runners, and
+# the bench matrix is the expensive half of that queue.
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
