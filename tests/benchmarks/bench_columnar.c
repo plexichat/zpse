@@ -1049,7 +1049,7 @@ static int wzb_decomp(const uint8_t *in, size_t cn, uint8_t *out, size_t n)
 
 typedef struct {
     char name[24];
-    size_t in, out[5];
+    size_t in, in_z[5], out[5];
     double enc[5], dec[5];
     int n, ns[5];
 } Group;
@@ -1085,7 +1085,8 @@ static int run_files(int argc, char **argv)
     WholeCodec k[5];
     Group grp[12];
     int ngrp = 0, rows = 0, fails = 0, wins = 0;
-    size_t gin = 0, gout[5] = { 0, 0, 0, 0, 0 };
+    size_t gin = 0, gin_z[5] = { 0, 0, 0, 0, 0 },
+           gout[5] = { 0, 0, 0, 0, 0 };
     double gen[5] = { 0, 0, 0, 0, 0 }, gdec[5] = { 0, 0, 0, 0, 0 };
     int gns[5] = { 0, 0, 0, 0, 0 };
     int z, g;
@@ -1150,7 +1151,10 @@ static int run_files(int argc, char **argv)
         char rb[5][16], gb[24], form[8] = "-";
 
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
-        if (sscanf(line, "%23s %63s %1023s", gname, label, path) != 3) {
+        if (sscanf(line, "%23s %63s %1023[^\n]", gname, label, path) != 3) {
+            size_t plen = strlen(path);
+            while (plen && (path[plen - 1] == '\r' || path[plen - 1] == ' '))
+                path[--plen] = 0;
             printf("manifest: unreadable line: %s", line);
             fails++;
             continue;
@@ -1195,15 +1199,18 @@ static int run_files(int argc, char **argv)
                 if (!te || t1 - t0 < te) te = t1 - t0;
                 cn[z] = cl;
                 t0 = now_ns();
-                if (k[z].decomp(out, cl, dec, n) != 0 ||
-                    memcmp(dec, in, n) != 0) { bad = 1; break; }
+                if (k[z].decomp(out, cl, dec, n) != 0) { bad = 1; break; }
                 t1 = now_ns();
+                /* Verify outside the timed region: the memcmp reads both
+                 * buffers, which the decoder never pays for. */
+                if (memcmp(dec, in, n) != 0) { bad = 1; break; }
                 if (!td || t1 - t0 < td) td = t1 - t0;
             }
             if (bad) {
                 printf("| %s/%s | %llu | %s | | | | | |\n", gname, label,
                        (unsigned long long)n, "FAILED");
                 cn[z] = 0;
+                fails++;
                 continue;
             }
             sp_e[z] = (double)n * 1000.0 / te;
@@ -1238,6 +1245,7 @@ static int run_files(int argc, char **argv)
         gin += n;
         for (z = 0; z < 5; z++) {
             gout[z] += cn[z];
+            if (cn[z]) gin_z[z] += n;
             if (cn[z]) { gen[z] += sp_e[z]; gdec[z] += sp_d[z]; gns[z]++; }
         }
         for (g = 0; g < ngrp; g++)
@@ -1252,6 +1260,7 @@ static int run_files(int argc, char **argv)
             grp[g].n++;
             for (z = 0; z < 5; z++) {
                 grp[g].out[z] += cn[z];
+                if (cn[z]) grp[g].in_z[z] += n;
                 if (cn[z]) {
                     grp[g].enc[z] += sp_e[z];
                     grp[g].dec[z] += sp_d[z];
@@ -1272,7 +1281,7 @@ static int run_files(int argc, char **argv)
         for (z = 0; z < 5; z++) {
             if (grp[g].out[z])
                 snprintf(rb[z], sizeof rb[z], "%.2f:1",
-                         (double)grp[g].in / (double)grp[g].out[z]);
+                         (double)grp[g].in_z[z] / (double)grp[g].out[z]);
             else
                 snprintf(rb[z], sizeof rb[z], "-");
         }
@@ -1291,7 +1300,7 @@ static int run_files(int argc, char **argv)
         for (z = 0; z < 5; z++) {
             if (gout[z])
                 snprintf(rb[z], sizeof rb[z], "%.2f:1",
-                         (double)gin / (double)gout[z]);
+                         (double)gin_z[z] / (double)gout[z]);
             else
                 snprintf(rb[z], sizeof rb[z], "-");
         }
