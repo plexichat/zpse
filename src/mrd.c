@@ -84,7 +84,51 @@ static uint32_t mrd_prefix(const uint8_t *in, uint32_t n)
     return 0u;
 }
 
+/* Byte-run density, sampled in fixed windows spread across the frame: the
+ * share of bytes that sit inside a run of >=4 equal bytes. A frame this
+ * run-structured is the block path's home ground -- its LZ spends a couple of
+ * bytes per run, while MRD must spend at least one byte per non-run sample --
+ * so MRD declines instead of committing at a ratio the block path beats
+ * several times over. The mr shape is ~0.1% run-covered and the bitmap page
+ * stream is 100%, so the half-frame threshold sits in a wide gap. */
+#define MRD_RUN_WINDOW 32u
+#define MRD_RUN_PROBES 8192u
+
+static int mrd_run_heavy(const uint8_t *in, uint32_t n)
+{
+    uint32_t probes = MRD_RUN_PROBES, step, p, covered = 0u, total = 0u;
+
+    if (n < 2u * MRD_RUN_WINDOW) {
+        return 0;
+    }
+    if (probes > n / MRD_RUN_WINDOW) {
+        probes = n / MRD_RUN_WINDOW;
+    }
+    step = (n - MRD_RUN_WINDOW) / probes;
+    if (step == 0u) {
+        step = 1u;
+    }
+    for (p = 0u; p < probes; ++p) {
+        uint32_t at = p * step, i = 0u;
+
+        while (i < MRD_RUN_WINDOW) {
+            uint32_t j = i + 1u;
+
+            while (j < MRD_RUN_WINDOW && in[at + j] == in[at + i]) {
+                ++j;
+            }
+            if (j - i >= 4u) {
+                covered += j - i;
+            }
+            i = j;
+        }
+        total += MRD_RUN_WINDOW;
+    }
+    return covered * 2u > total;
+}
+
 /* Content gate. Necessary conditions, all integer comparisons:
+ *   the frame is not byte-run structured (see mrd_run_heavy),
  *   >=95% of sampled deltas fit int8,
  *   mean |delta| in [4,14) (accepts mr ~11, declines x-ray ~25),
  *   >=5% of sampled deltas are zero (a zero-run RLE opportunity). */
@@ -93,6 +137,9 @@ static int mrd_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
     uint32_t sample = ns - 1u;
     uint32_t step, s, fit = 0u, sumabs = 0u, zeros = 0u;
 
+    if (mrd_run_heavy(in, 2u * ns + prefix)) {
+        return 0;
+    }
     if (sample > 8192u) sample = 8192u;
     step = (ns - 1u) / sample;
     if (step == 0u) step = 1u;
