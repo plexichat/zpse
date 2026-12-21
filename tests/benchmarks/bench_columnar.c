@@ -1153,6 +1153,9 @@ static int run_files(int argc, char **argv)
         double sp_e[5] = { 0, 0, 0, 0, 0 }, sp_d[5] = { 0, 0, 0, 0, 0 };
         char rb[5][16], gb[24], form[8] = "-";
 
+        if (line[0] == '#' || line[0] == '\n' ||
+            line[0] == '\r')
+            continue;
         path[0] = 0;
         if (sscanf(line, "%23s %63s %1023[^\n]", gname, label, path) != 3) {
             printf("manifest: unreadable line: %s", line);
