@@ -224,9 +224,11 @@ int main(void) {
         static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
         /* The init functions size-check against these totals: one byte short
          * is refused, the exact size is accepted. Pin the totals so a layout
-         * change that moves a carve cannot slip through. */
-        CHECK(ZPSE_DEC_ARENA_SIZE == 0x100000u &&
-              ZPSE_ENC_ARENA_SIZE == 0x150000u,
+         * change that moves a carve cannot slip through. 0xF3000/0x14C000 is
+         * the 1 MiB/1344 KiB layout minus the two 4 KiB shuffle regions that
+         * nothing in src referenced. */
+        CHECK(ZPSE_DEC_ARENA_SIZE == 0xF3000u &&
+              ZPSE_ENC_ARENA_SIZE == 0x14C000u,
               "arena totals");
         CHECK(zpse_decoder_init(NULL, da, sizeof da) == ZPSE_BAD_ARG, "dec null ctx");
         CHECK(zpse_decoder_init(&d, NULL, sizeof da) == ZPSE_BAD_ARG, "dec null mem");
@@ -242,10 +244,10 @@ int main(void) {
         CHECK(e.comb == ea + ZPSE_E_OFF_COMB, "enc comb offset");
         /* The comb scratch is 8 KiB of arena, not a global table: its region
          * must stay clear of the neighbouring planes. Adjacent ends are fine
-         * (comb_end == shuf_start, comb_end == hist_start); an overlap is not. */
-        CHECK(d.comb + ZPSE_D_SZ_COMB <= d.shuf &&
+         * (comb_end == lzbuf_start, comb_end == hist_start); an overlap is not. */
+        CHECK(d.comb + ZPSE_D_SZ_COMB <= d.lzbuf &&
               d.recon + ZPSE_D_SZ_RECON <= d.comb,
-              "dec comb clear of recon/shuf");
+              "dec comb clear of recon/lzbuf");
         CHECK(e.comb + ZPSE_E_SZ_COMB <= e.hist &&
               e.comb + ZPSE_E_SZ_COMB <= e.lz,
               "enc comb clear of hist/lz");

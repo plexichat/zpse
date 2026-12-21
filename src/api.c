@@ -244,6 +244,39 @@ static int enc_flags_ok(uint32_t enc_flags)
     return lvl <= 9u;
 }
 
+/* Which arena family a call gets. A block of at most ZPSE_BLOCK_SHORT_MAX
+ * cannot reach past the page layout's regions, so a page store may hand over
+ * the page arena instead of the full one; anything larger takes the full
+ * layout. A caller who always passes the full arena gets the same bytes
+ * either way -- the page regions are a strict subset, and every cap the
+ * encoder is given still comes from src/block.c's own budget rules, never
+ * from a region's physical size. */
+static int api_encoder_init(ZpseEncoder *e, void *arena, uint32_t n)
+{
+    if (n <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+        return zpse_encoder_init_page(e, arena, (size_t)ZPSE_ENC_PAGE_ARENA_SIZE);
+    }
+    return zpse_encoder_init(e, arena, (size_t)ZPSE_ENC_ARENA_SIZE);
+}
+
+/* Decode picks the layout from the block's own decoded size, never from the
+ * caller's spare output capacity: a page store may hand over a buffer larger
+ * than one page, and that must not make the library reach for the full
+ * layout's offsets inside a page-sized arena. A header that does not parse
+ * takes the full layout, which is safe because init writes nothing and the
+ * decode reports the bad header before it touches a region. */
+static int api_decoder_init(ZpseDecoder *d, void *arena, const uint8_t *in,
+                            uint32_t in_len)
+{
+    uint32_t comp = 0u, uncomp = 0u;
+
+    if (zpse_block_probe(in, in_len, &comp, &uncomp) == ZPSE_OK &&
+        uncomp <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+        return zpse_decoder_init_page(d, arena, (size_t)ZPSE_DEC_PAGE_ARENA_SIZE);
+    }
+    return zpse_decoder_init(d, arena, (size_t)ZPSE_DEC_ARENA_SIZE);
+}
+
 int zpse_compress_block(const uint8_t *in, uint32_t n,
                         uint8_t *out, uint32_t out_cap,
                         uint32_t *out_len_out,
@@ -273,7 +306,7 @@ int zpse_compress_block_ex(const uint8_t *in, uint32_t n,
     if (!enc_flags_ok(enc_flags)) {
         return ZPSE_BAD_ARG;
     }
-    rc = zpse_encoder_init(&enc, enc_arena, (size_t)ZPSE_ENC_ARENA_SIZE);
+    rc = api_encoder_init(&enc, enc_arena, n);
     if (rc != ZPSE_OK) {
         return rc;
     }
@@ -314,7 +347,7 @@ int zpse_decompress_block_ex(const uint8_t *in, uint32_t in_len,
     if (in_len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_TRUNCATED;
     }
-    rc = zpse_decoder_init(&dec, dec_arena, (size_t)ZPSE_DEC_ARENA_SIZE);
+    rc = api_decoder_init(&dec, dec_arena, in, in_len);
     if (rc != ZPSE_OK) {
         return rc;
     }
@@ -479,7 +512,7 @@ int zpse_compress_frame_ex(const uint8_t *in, size_t n,
     if (zpse_whole_frame_try(in, n, out, out_cap, out_len_out, enc_flags)) {
         return ZPSE_OK;
     }
-    rc = zpse_encoder_init(&enc, enc_arena, (size_t)ZPSE_ENC_ARENA_SIZE);
+    rc = api_encoder_init(&enc, enc_arena, nominal_block_size);
     if (rc != ZPSE_OK) {
         return rc;
     }
@@ -734,8 +767,8 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         return ZPSE_OK;
     }
     /* BSM1 is the whole-frame BITSHUFFLE_16 + LZ4 form. Its decoder writes the
-     * inverse straight into the caller's buffer, so no decoder arena is needed
-     * on this path at all. */
+     * inverse straight into the caller's buffer, so it needs no decoder context
+     * at all -- only one chunk of the decoder arena as the in-place stage. */
     if (api_is_bsm1(in, in_len)) {
         int rc_bsm;
         size_t got = 0u;
@@ -743,7 +776,9 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len > (size_t)UINT32_MAX) {
             return ZPSE_TRUNCATED;
         }
-        rc_bsm = zpse_bsm1_decode(in, in_len, output, out_cap, &got);
+        rc_bsm = zpse_bsm1_decode(in, in_len, output, out_cap, &got,
+                                  (uint8_t *)dec_arena + ZPSE_D_OFF_LZBUF,
+                                  (size_t)ZPSE_D_SZ_LZBUF);
         if (rc_bsm == ZPSE_BSM1_BAD_HEADER) {
             return ZPSE_BAD_HEADER;
         }

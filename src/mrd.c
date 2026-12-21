@@ -25,7 +25,6 @@
 
 #include "zpse/bits.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -85,7 +84,51 @@ static uint32_t mrd_prefix(const uint8_t *in, uint32_t n)
     return 0u;
 }
 
+/* Byte-run density, sampled in fixed windows spread across the frame: the
+ * share of bytes that sit inside a run of >=4 equal bytes. A frame this
+ * run-structured is the block path's home ground -- its LZ spends a couple of
+ * bytes per run, while MRD must spend at least one byte per non-run sample --
+ * so MRD declines instead of committing at a ratio the block path beats
+ * several times over. The mr shape is ~0.1% run-covered and the bitmap page
+ * stream is 100%, so the half-frame threshold sits in a wide gap. */
+#define MRD_RUN_WINDOW 32u
+#define MRD_RUN_PROBES 8192u
+
+static int mrd_run_heavy(const uint8_t *in, uint32_t n)
+{
+    uint32_t probes = MRD_RUN_PROBES, step, p, covered = 0u, total = 0u;
+
+    if (n < 2u * MRD_RUN_WINDOW) {
+        return 0;
+    }
+    if (probes > n / MRD_RUN_WINDOW) {
+        probes = n / MRD_RUN_WINDOW;
+    }
+    step = (n - MRD_RUN_WINDOW) / probes;
+    if (step == 0u) {
+        step = 1u;
+    }
+    for (p = 0u; p < probes; ++p) {
+        uint32_t at = p * step, i = 0u;
+
+        while (i < MRD_RUN_WINDOW) {
+            uint32_t j = i + 1u;
+
+            while (j < MRD_RUN_WINDOW && in[at + j] == in[at + i]) {
+                ++j;
+            }
+            if (j - i >= 4u) {
+                covered += j - i;
+            }
+            i = j;
+        }
+        total += MRD_RUN_WINDOW;
+    }
+    return covered * 2u > total;
+}
+
 /* Content gate. Necessary conditions, all integer comparisons:
+ *   the frame is not byte-run structured (see mrd_run_heavy),
  *   >=95% of sampled deltas fit int8,
  *   mean |delta| in [4,14) (accepts mr ~11, declines x-ray ~25),
  *   >=5% of sampled deltas are zero (a zero-run RLE opportunity). */
@@ -94,6 +137,9 @@ static int mrd_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
     uint32_t sample = ns - 1u;
     uint32_t step, s, fit = 0u, sumabs = 0u, zeros = 0u;
 
+    if (mrd_run_heavy(in, 2u * ns + prefix)) {
+        return 0;
+    }
     if (sample > 8192u) sample = 8192u;
     step = (ns - 1u) / sample;
     if (step == 0u) step = 1u;
@@ -171,9 +217,8 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
     uint32_t prefix, ns, coff = 0u, ne = 0u, nruns = 0u, i;
     uint64_t need;
     uint16_t first;
-    uint8_t *cs = 0, *esc = 0;
+    uint8_t *cs, *esc;
     uint32_t zero_run = 0u, eoff = 0u;
-    int rc = ZPSE_MRD_DECLINE;
 
     if (out_len != 0) *out_len = 0u;
     if (in == 0 || out == 0 || out_len == 0) return ZPSE_MRD_DECLINE;
@@ -226,12 +271,16 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
         return ZPSE_MRD_DECLINE;
     }
 
-    cs = (uint8_t *)malloc((size_t)coff + 4u);
-    if (ne != 0u) esc = (uint8_t *)malloc((size_t)6u * ne);
-    if (cs == 0 || (ne != 0u && esc == 0)) {
-        free(cs); free(esc);
-        return ZPSE_MRD_DECLINE;
-    }
+    /* Pass 1 proved both lengths exactly, so the control stream and the
+     * escape table already have their final offsets inside the caller's
+     * output: the control stream starts right after the verbatim prefix and
+     * the sorted escape table right after it. Filling them in place skips
+     * both temporary streams and both copies, and leaves this codec with no
+     * allocator call at all. Pass 2 repeats pass 1's loop on the same input,
+     * so it reproduces `coff` and `ne` byte for byte and never writes past
+     * `need` (checked against out_cap above, before the first store). */
+    cs = out + ZPSE_MRD_HEADER_SIZE + prefix;
+    esc = cs + coff;
 
     /* Pass 2: fill the control stream and the sorted escape table. */
     coff = 0u;
@@ -274,7 +323,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
         }
     }
 
-    /* Header, verbatim prefix, control stream, escape table. */
+    /* Header and verbatim prefix; the two streams are already in place. */
     first = zpse_load_u16le(in + prefix);
     zpse_store_u32le(out, ZPSE_MRD_MAGIC);
     zpse_store_u32le(out + 4u, n);
@@ -284,15 +333,9 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
     zpse_store_u32le(out + 16u, coff);
     zpse_store_u32le(out + 20u, nruns);
     memcpy(out + ZPSE_MRD_HEADER_SIZE, in, prefix);
-    memcpy(out + ZPSE_MRD_HEADER_SIZE + prefix, cs, coff);
-    if (ne != 0u) {
-        memcpy(out + ZPSE_MRD_HEADER_SIZE + prefix + coff, esc, (size_t)6u * ne);
-    }
 
     *out_len = (uint32_t)need;
-    rc = ZPSE_MRD_COMMIT;
-    free(cs); free(esc);
-    return rc;
+    return ZPSE_MRD_COMMIT;
 }
 
 int zpse_mrd_decode(const uint8_t *in, uint32_t in_len,

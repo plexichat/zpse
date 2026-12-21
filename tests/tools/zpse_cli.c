@@ -44,9 +44,11 @@
  *   -q         bench: summary line only, no per-file rows
  *
  * Exit 0 on success, 1 on an I/O, codec or verification failure, 2 on a
- * usage error. The arenas are the documented sizes (464 KiB encode /
- * 384 KiB decode), 64-byte aligned, allocated once per run -- the same
- * shape an embedder uses.
+ * usage error. The arenas are the documented sizes (1328 KiB encode /
+ * 972 KiB decode), 64-byte aligned, allocated once per run -- the same
+ * shape an embedder uses. A page store (-b 4096) can allocate the page
+ * layouts instead (508 KiB encode / 86 KiB decode, include/zpse/arena.h);
+ * this tool keeps the full ones because it also encodes frames.
  *
  * Throughputs are decimal (1 MB = 1e6 bytes) and measure the codec only:
  * a bench reads each input once, before the clock starts, and keeps every

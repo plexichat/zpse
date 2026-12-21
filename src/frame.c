@@ -16,7 +16,6 @@ static int zpse_frame_index_check(const uint8_t *in, size_t in_len,
                                   const uint8_t **entries_out,
                                   uint32_t *count_out);
 
-#if ZPSE_FRAME_PAGE_FAST
 /* Read a page block's header once for the framing loop. A frame whose blocks
  * are at most ZPSE_BLOCK_SHORT_MAX normally carries a 16-byte header (short,
  * token, FLAT or TEXT). The full loop reads that header three times per block
@@ -129,7 +128,6 @@ static int zpse_frame_long_header(const uint8_t *in, uint32_t avail,
     *flags_out = bh.block_flags;
     return ZPSE_OK;
 }
-#endif /* ZPSE_FRAME_PAGE_FAST */
 
 static void zpse_frame_pack28(uint8_t out[32], const ZpseFrameHeader *h)
 {
@@ -288,7 +286,6 @@ int zpse_frame_decode_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
         int is_last;
         int page_fast = 0;
 
-#if ZPSE_FRAME_PAGE_FAST
         /* Read each block's header once here. A page frame's blocks carry the
          * 16-byte header (short/token/FLAT/TEXT); a 64 KiB block carries the
          * 32-byte long header. One parse supplies the sizes and the LAST flag
@@ -319,7 +316,6 @@ int zpse_frame_decode_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
             }
             /* An unrecognised sync falls through to the original probe path. */
         }
-#endif
         if (!page_fast) {
             rc = zpse_block_probe(in + pos, avail, &comp_sz, &uncomp_sz);
             if (rc != ZPSE_OK) {

@@ -31,15 +31,16 @@ static void bsm_prof_dump(void)
 }
 #endif
 
-/* The LZ4 destination has to be a full-size buffer. Keep it across calls in
- * thread-local storage: malloc/free of ten megabytes per decode pays a page
- * fault for every 4 KiB page on each rep, which is a caller-allocation cost,
- * not the codec's work (the CLI bench pre-faults its own buffers for exactly
- * this reason). One buffer per decoding thread, grown only when needed. */
-static _Thread_local uint8_t *bsm1_scratch;
-static _Thread_local size_t bsm1_scratch_n;
-static _Thread_local uint8_t *bsm1_enc_scratch;
-static _Thread_local size_t bsm1_enc_scratch_n;
+/* The LZ4 pass needs its destination contiguous for the whole stream: an
+ * LZ4 block's match offsets reach back up to 64 KiB into it, so a decode
+ * cannot stream through a fixed window. Decode therefore decompresses into
+ * the caller's own output buffer and then inverts one chunk at a time,
+ * borrowing a chunk-sized stage from the caller's decoder arena -- the tail
+ * of the shuffled stream is copied verbatim on the encode side, so it needs
+ * no inverse at all. Encode has no such buffer to borrow (a whole frame is
+ * larger than any arena region) and takes one temporary buffer for the
+ * shuffled stream, freed before it returns: one allocation per call, no
+ * thread-local state, no growth, nothing kept between calls. */
 
 /* A whole-frame form only pays for itself when the bitshuffle + LZ4 stream is
  * comfortably smaller than the native input. The ladder that reaches this
@@ -57,19 +58,14 @@ int zpse_bsm1_encode(const uint8_t *in, uint32_t n, uint8_t *out,
         ZPSE_BSM1_CHUNK > 65536u || (ZPSE_BSM1_CHUNK & 15u) != 0u) {
         return ZPSE_BSM1_DECLINE;
     }
-    if (n > bsm1_enc_scratch_n) {
-        uint8_t *grown = (uint8_t *)realloc(bsm1_enc_scratch, n);
-
-        if (grown == 0) {
-            return ZPSE_BSM1_DECLINE;
-        }
-        bsm1_enc_scratch = grown;
-        bsm1_enc_scratch_n = n;
+    sh = (uint8_t *)malloc((size_t)n);
+    if (sh == 0) {
+        return ZPSE_BSM1_DECLINE;
     }
-    sh = bsm1_enc_scratch;
     while (off + ZPSE_BSM1_CHUNK <= n) {
         if (zpse_bs16_forward(in + off, ZPSE_BSM1_CHUNK,
                               sh + off, ZPSE_BSM1_CHUNK) != 0) {
+            free(sh);
             return ZPSE_BSM1_DECLINE;
         }
         off += ZPSE_BSM1_CHUNK;
@@ -80,6 +76,7 @@ int zpse_bsm1_encode(const uint8_t *in, uint32_t n, uint8_t *out,
     clen = LZ4_compress_default((const char *)sh,
                                 (char *)(out + ZPSE_BSM1_HEADER),
                                 (int)n, (int)(cap - ZPSE_BSM1_HEADER));
+    free(sh);
     if (clen <= 0 || (uint32_t)clen >= n - n / 4u) {
         return ZPSE_BSM1_DECLINE;
     }
@@ -98,9 +95,9 @@ int zpse_bsm1_encode(const uint8_t *in, uint32_t n, uint8_t *out,
 }
 
 int zpse_bsm1_decode(const uint8_t *in, size_t in_len, uint8_t *output,
-                     size_t out_cap, size_t *out_len)
+                     size_t out_cap, size_t *out_len, uint8_t *stage,
+                     size_t stage_cap)
 {
-    uint8_t *sh;
     uint32_t n, chunk, off = 0u;
     int got;
 #if defined(ZPSE_BSM1_PROF)
@@ -122,14 +119,8 @@ int zpse_bsm1_decode(const uint8_t *in, size_t in_len, uint8_t *output,
         (in[5] & (uint8_t)~ZPSE_BSM1_FLAG_CRC) != 0u) {
         return ZPSE_BSM1_BAD_SIZE;
     }
-    if (n > bsm1_scratch_n) {
-        uint8_t *grown = (uint8_t *)realloc(bsm1_scratch, n);
-
-        if (grown == 0) {
-            return ZPSE_BSM1_BAD_SIZE;
-        }
-        bsm1_scratch = grown;
-        bsm1_scratch_n = n;
+    if (stage == 0 || stage_cap < (size_t)chunk) {
+        return ZPSE_BSM1_BAD_SIZE;
     }
 #if defined(ZPSE_BSM1_PROF)
     { double t0 = bsm_now();
@@ -142,19 +133,21 @@ int zpse_bsm1_decode(const uint8_t *in, size_t in_len, uint8_t *output,
 #if defined(ZPSE_BSM1_PROF)
       bsm_t_crc += bsm_now() - t0; t0 = bsm_now(); }
 #endif
-    sh = bsm1_scratch;
 #if defined(ZPSE_BSM1_PROF)
     { double t1 = bsm_now();
 #endif
+    /* Straight into the caller's buffer: the payload CRC has just been
+     * verified, and the inverse below rewrites each chunk in place through
+     * the stage, so the whole frame never needs a second n-byte buffer. */
 #if defined(ZPSE_BSM1_FAST_DEC) && ZPSE_BSM1_FAST_DEC
     /* The payload CRC has already been checked, so the bounds checks in the
      * safe decompressor are redundant on this path. */
     LZ4_decompress_fast((const char *)(in + ZPSE_BSM1_HEADER),
-                        (char *)sh, (int)n);
+                        (char *)output, (int)n);
     got = (int)n;
 #else
     got = LZ4_decompress_safe((const char *)(in + ZPSE_BSM1_HEADER),
-                              (char *)sh, (int)(in_len - ZPSE_BSM1_HEADER),
+                              (char *)output, (int)(in_len - ZPSE_BSM1_HEADER),
                               (int)n);
 #endif
 #if defined(ZPSE_BSM1_PROF)
@@ -167,16 +160,15 @@ int zpse_bsm1_decode(const uint8_t *in, size_t in_len, uint8_t *output,
     { double t2 = bsm_now();
 #endif
     while (off + chunk <= n) {
-        if (zpse_bs16_inverse(sh + off, chunk,
+        memcpy(stage, output + off, (size_t)chunk);
+        if (zpse_bs16_inverse(stage, chunk,
                               output + off, chunk) != 0) {
             return ZPSE_BSM1_BAD_SIZE;
         }
         off += chunk;
     }
-    if (off != n) {
-        memcpy(output + off, sh + off, (size_t)(n - off));
-    }
-    (void)output;
+    /* A short tail is copied verbatim by the encoder, so it is already its
+     * own inverse. */
 #if defined(ZPSE_BSM1_PROF)
       bsm_t_inv += bsm_now() - t2; }
 #endif

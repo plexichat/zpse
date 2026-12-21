@@ -7,14 +7,6 @@
  * FLAT7 is a separate whole-frame codec with its own magic; it is sniffed and
  * handed off in api.c and is not one of the block frames built below. */
 
-/* Whole-frame decode of a page-sized frame reads each block's 16-byte header
- * once (its compressed/uncompressed sizes, flags and decoded CRC from a
- * single short parse) rather than once per use in the framing loop. Default
- * on; define to 0 to keep the original probe-then-parse-per-use path. */
-#ifndef ZPSE_FRAME_PAGE_FAST
-#define ZPSE_FRAME_PAGE_FAST 1
-#endif
-
 #include <stddef.h>
 #include <stdint.h>
 #include "arena.h"
