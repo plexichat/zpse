@@ -113,6 +113,11 @@ manifest="$work/manifest.txt"
 nfile=0
 
 silesia="${SILESIA_DIR:-}"
+# A requested corpus that is not there is a failed run, not a smaller report:
+# publishing a "Silesia and prose" table with no Silesia rows would be a lie.
+if [ -n "$silesia" ] && [ ! -d "$silesia" ]; then
+    fail "SILESIA_DIR=$silesia is not a directory"
+fi
 if [ "$SKIP_SILESIA" = 0 ] && [ -z "$silesia" ] && [ -d "$work/silesia" ] &&
     [ -n "$(ls -A "$work/silesia" 2>/dev/null | grep -v 'silesia\.zip')" ]; then
     silesia="$work/silesia"
@@ -143,6 +148,7 @@ if [ "$SKIP_SILESIA" = 0 ]; then
         printf 'silesia %s %s\n' "$(basename "$f")" "$(wpath "$f")" >>"$manifest"
         nfile=$((nfile + 1))
     done
+    [ "$nfile" -gt 0 ] || fail "no corpus files in $silesia"
     echo "frontier: Silesia at $silesia ($nfile files)"
 fi
 
