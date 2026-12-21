@@ -58,7 +58,7 @@ echo "page_table_static: corpus sha256 $digest" >&2
 
 # The README rows are only comparable against the corpus they were measured
 # on. Pin it so a corpus generator change cannot silently invalidate them.
-expected=C9C0E86052FD430A9E59A589FC6F272B4E93A12001F79EA6D77F82D026BECB1B
+expected=020978A447C9EBF857BD0D717E7AC525109FA607645E36F34F7E2426F8FD28F4
 digest_upper=$(printf '%s' "$digest" | tr 'a-f' 'A-F')
 if [ "$digest_upper" != "$expected" ]; then
     echo "page_table_static: corpus sha256 mismatch: expected $expected, got $digest" >&2

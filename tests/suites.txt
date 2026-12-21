@@ -1,0 +1,52 @@
+# The one home of the suite list.
+#
+# Every standalone suite in tests/suites/ is named here exactly once, one per
+# line, bare name, no extension. tests/runners/run.sh reads this file and fails
+# if tests/suites/ holds a test_*.c this file does not name (or names a file
+# that is not there), so the tree cannot drift from the list. Anything that
+# used to keep its own copy -- run.sh, run.ps1, run_asan.sh, run_asan.ps1, the
+# tests workflow -- now reads this one instead.
+#
+# tests/suites/fuzz_decode.c and tests/suites/fuzz_target.c are libFuzzer
+# entry points, not standalone suites: they are built by oss-fuzz and by
+# .github/workflows/fuzz.yml, not by the runners.
+#
+# Two suites need more than one build, and that protocol lives in the runner
+# rather than here, because it is about how a suite is exercised, not about
+# which suites exist:
+#
+#   test_parity, test_fuzz   three builds each (default, -DZPSE_FORCE_SCALAR,
+#                            -DZPSE_FORCE_TRIAL_SWAP) whose DIGEST / FUZZ
+#                            lines and body text must match; the parity digest
+#                            is pinned in run.sh.
+#   test_parallel            plus a -DZPSE_MT build whose output must match.
+#   test_pageforms           plus a -DZPSE_AVX2_ABI_OK=0 build whose output
+#                            must match.
+#
+# The plain order below is the run order; it is also the order run.sh prints.
+
+test_roundtrip
+test_transforms
+test_hostile
+test_units
+test_stride3
+test_dense
+test_decide
+test_fillpred
+test_lz
+test_huf
+test_ascii
+test_levels
+test_frame
+test_parallel
+test_sizes
+test_colref
+test_colcorpus
+test_pagedict
+test_pageforms
+test_flat7
+test_nt_alignment
+
+# The parity gate, run last: its digest covers every other suite's corpus.
+test_parity
+test_fuzz

@@ -41,17 +41,102 @@
  * single long column, not a repeated block, so the file crosses block
  * boundaries the way a real one would.
  *
- * SIZE defaults to 4 MiB and must be a multiple of 64 KiB. Exit 0 on
- * success.
+ * SIZE defaults to 4 MiB and must be a multiple of 64 KiB. DIR is created
+ * (with any missing parents) when it does not exist, so a caller does not
+ * have to mkdir first. Exit 0 on success.
  */
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include <sys/stat.h>
+#include <sys/types.h>
+
+#if defined(_WIN32)
+#include <direct.h>
+#endif
+
 #include "columnar_gen.h"
 
 #define BLOCK 65536u
+
+#if defined(_WIN32)
+static int make_one_dir(const char *path)
+{
+    return _mkdir(path);
+}
+#else
+static int make_one_dir(const char *path)
+{
+    return mkdir(path, 0777);
+}
+#endif
+
+/* Create DIR and every missing parent, reporting each component made. A
+ * component that is already there is fine; a separator is the only place a
+ * directory can end, so walking them is all mkdir(2) needs. Returns 0 on
+ * success, 1 when the directory cannot be made, 2 when DIR is not a path. */
+static int make_dir(const char *path)
+{
+    char buf[1024];
+    size_t n = strlen(path);
+    size_t i, start = 1;
+    struct stat st;
+
+    if (n == 0) {
+        fprintf(stderr, "DIR must not be empty\n");
+        return 2;
+    }
+    if (n >= sizeof buf) {
+        fprintf(stderr, "path too long\n");
+        return 2;
+    }
+    memcpy(buf, path, n + 1);
+#if defined(_WIN32)
+    /* A UNC path names a server and a share before any directory, and neither
+     * "\\server" nor "\\server\share" is a directory that can be created: the
+     * walk starts below the share. Windows only: on POSIX a leading "//" is
+     * just a path, and the full component walk is what creates it. */
+    if (n >= 2 && (path[0] == '/' || path[0] == '\\') &&
+        (path[1] == '/' || path[1] == '\\')) {
+        size_t seps = 0;
+
+        for (i = 2; i < n && seps < 2; i++) {
+            if (path[i] == '/' || path[i] == '\\') seps++;
+        }
+        start = i;
+    }
+#endif
+    for (i = start; i <= n; i++) {
+        char sep = buf[i];
+
+        if (sep != '/' && sep != '\\' && sep != '\0') continue;
+        buf[i] = '\0';
+        /* "C:" names a drive; the root is as far as that component goes. */
+        if (buf[0] != '\0' && !(i == 2 && buf[1] == ':')) {
+            if (make_one_dir(buf) == 0) {
+                printf("created %s\n", buf);
+            } else if (errno != EEXIST) {
+                fprintf(stderr, "cannot create %s: %s\n", buf,
+                        strerror(errno));
+                buf[i] = sep;
+                return 1;
+            }
+        }
+        buf[i] = sep;
+    }
+    if (stat(path, &st) != 0) {
+        fprintf(stderr, "cannot create %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        fprintf(stderr, "cannot create %s: not a directory\n", path);
+        return 1;
+    }
+    return 0;
+}
 
 static const char *const names[10] = {
     "zeros", "incr", "random", "sparse", "strided",
@@ -804,6 +889,12 @@ static void page_json_arena(uint8_t *o, size_t n, uint32_t page, uint32_t *s)
         const char *k = keys[r % (sizeof keys / sizeof keys[0])];
         const char *v = vals[(r >> 8) % (sizeof vals / sizeof vals[0])];
 
+        /* The record is 48 bytes and the fields below do not fill it: a key
+         * shorter than eight bytes leaves its tail, and a value shorter than
+         * eight leaves the rest of the last lane. Zero the record first, or
+         * those bytes are whatever the page buffer held and the corpus stops
+         * being reproducible from a checkout. */
+        memset(o + i, 0, 48u);
         put32(o + i, 2u);                    /* array length */
         put64(o + i + 8u, 0x00007F0000000000ull | (r & 0xFFFFF000u));
         put64(o + i + 16u, 0x00007F0000000000ull | ((r >> 8) & 0xFFFFF000u));
@@ -860,8 +951,18 @@ static void page_float_series(uint8_t *o, size_t n, uint32_t page, uint32_t *s)
         double v;
 
         if ((i % (97u * 8u)) == 0u) {
-            v = 0.0 / 0.0;                    /* NaN sentinel */
-        } else if ((r % 64u) == 0u) {
+            /* A canonical quiet NaN, written as bits. The sign of a NaN from
+             * 0.0/0.0 is unspecified, and gcc's runtime divide and clang's
+             * constant fold disagree on it (0xFFF8... against 0x7FF8...),
+             * which made this page -- and every corpus containing it --
+             * differ between the two compilers the CI runs. */
+            uint64_t bits = 0x7FF8000000000000ull;
+
+            memcpy(o + i, &bits, 8u);
+            i += 8u;
+            continue;
+        }
+        if ((r % 64u) == 0u) {
             v = -0.0;
         } else {
             v = (double)((int32_t)(r >> 8)) / 64.0 + (double)(page % 17u);
@@ -1152,7 +1253,7 @@ int main(int argc, char **argv)
     static uint8_t block[BLOCK];
     unsigned long size = 4u * 1024u * 1024u;
     char path[1024];
-    int i, mixed = 0, probe = 0, pages = 0, probe_shape = -1, ai;
+    int i, rc, mixed = 0, probe = 0, pages = 0, probe_shape = -1, ai;
 
     if (argc < 2) {
         fprintf(stderr,
@@ -1190,6 +1291,8 @@ int main(int argc, char **argv)
                 "--mixed, --probe and --pages are separate corpora\n");
         return 2;
     }
+    rc = make_dir(argv[1]);
+    if (rc != 0) return rc;
     if (pages) {
         return write_page_corpus(argv[1], (size_t)size);
     }
