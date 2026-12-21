@@ -11,8 +11,11 @@
 # Informational: a timeout or a non-zero exit does not fail the build.
 name: fuzz
 
+# Main only: ten minutes of differential fuzzing per commit is a main-branch
+# cost, not a per-PR one. fuzz-nightly.yml keeps the daily run.
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
