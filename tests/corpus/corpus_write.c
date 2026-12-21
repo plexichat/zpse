@@ -951,8 +951,18 @@ static void page_float_series(uint8_t *o, size_t n, uint32_t page, uint32_t *s)
         double v;
 
         if ((i % (97u * 8u)) == 0u) {
-            v = 0.0 / 0.0;                    /* NaN sentinel */
-        } else if ((r % 64u) == 0u) {
+            /* A canonical quiet NaN, written as bits. The sign of a NaN from
+             * 0.0/0.0 is unspecified, and gcc's runtime divide and clang's
+             * constant fold disagree on it (0xFFF8... against 0x7FF8...),
+             * which made this page -- and every corpus containing it --
+             * differ between the two compilers the CI runs. */
+            uint64_t bits = 0x7FF8000000000000ull;
+
+            memcpy(o + i, &bits, 8u);
+            i += 8u;
+            continue;
+        }
+        if ((r % 64u) == 0u) {
             v = -0.0;
         } else {
             v = (double)((int32_t)(r >> 8)) / 64.0 + (double)(page % 17u);
