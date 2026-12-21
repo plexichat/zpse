@@ -7,6 +7,11 @@
 # this value in the same commit, and an accidental move fails the sweep loudly
 # instead of being absorbed. Never edit it to make a run go green.
 #
+# This is the pinned expectation for the whole tree, not for one branch. If two
+# branches both add or move it, the value that survives the merge is the one
+# the merged tree actually prints: run the sweep on the merge result and take
+# its DIGEST line. Do not resolve the conflict by picking a side.
+#
 # Measured on this tree with gcc 16.1.0 (MinGW-w64, x86-64) by running
 #   bash tests/runners/run.sh
 # and reading the DIGEST line of the default build.
