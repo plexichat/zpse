@@ -236,7 +236,10 @@ try_tier() {
 # Candidates in the order the tiers name them: $CC, then $ASAN_CC when set,
 # then clang when it is on PATH. Deduplicated by resolved path so a CC=clang
 # does not probe the same binary twice.
-candidates=""
+# An array, not a string: a compiler path may contain spaces
+# ("/c/Program Files/LLVM/bin/clang.exe"), and word-splitting it would probe
+# fragments of a path instead of the compiler.
+candidates=()
 seen=" "
 for cc in "$CC" "$ASAN_CC" clang; do
     [ -n "$cc" ] || continue
@@ -250,7 +253,7 @@ for cc in "$CC" "$ASAN_CC" clang; do
     *" $resolved "*) continue ;;
     esac
     seen="$seen$resolved "
-    candidates="$candidates $cc"
+    candidates+=("$cc")
 done
 
 tier=""
@@ -259,7 +262,7 @@ SAN_FLAGS=""
 for spec in "asan|$flags_asan" "ubsan-runtime|$flags_ubrt" "ubsan-trap|$flags_ubtr"; do
     name="${spec%%|*}"
     flags="${spec#*|}"
-    for cc in $candidates; do
+    for cc in ${candidates[@]+"${candidates[@]}"}; do
         # shellcheck disable=SC2086
         if try_tier "$cc" "$name" $flags; then
             tier="$name"

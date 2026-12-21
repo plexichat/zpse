@@ -244,7 +244,7 @@ Write-Output "suites:   $($suites.Count) from tests/suites.txt"
 # ---- build the amalgamation once ------------------------------------------
 $obj = Join-Path $work "unity.$tier.o"
 Write-Output "=== build ($tier, $sanCc) ==="
-& $sanCc @sanFlags "-std=c11" "-O1" "-Iinclude" "-c" $unity "-o" $obj
+& $sanCc @sanFlags "-std=c11" "-O1" "-I" (Join-Path $repo "include") "-c" $unity "-o" $obj
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $obj)) {
     Write-Output "FAIL: the amalgamation does not build under the $tier tier"
     Write-Output "work dir: $work"
@@ -262,7 +262,8 @@ foreach ($name in $suites) {
     $bin = Join-Path $work "$name.exe"
     $log = Join-Path $work "$name.log"
     $t0 = Get-Date
-    & $sanCc @sanFlags "-std=c11" "-O1" "-Wall" "-Wextra" "-Iinclude" "-Itests/corpus" `
+    & $sanCc @sanFlags "-std=c11" "-O1" "-Wall" "-Wextra" `
+        "-I" (Join-Path $repo "include") "-I" (Join-Path $repo "tests/corpus") `
         (Join-Path $repo "tests/suites/$name.c") $obj "-o" $bin *> (Join-Path $work "$name.build.log")
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $bin)) {
         Write-Output "FAIL $name (build)"
