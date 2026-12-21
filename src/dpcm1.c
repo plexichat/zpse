@@ -45,6 +45,41 @@ static int dpcm1_fits(int32_t d)
     return d >= -127 && d <= 127;
 }
 
+/* Is the payload mostly long byte runs?
+ *
+ * DPCM1 spends one byte per 16-bit sample at best, so its ceiling is 2:1 on
+ * any input. The block encoder's RLE and LZ4 forms have no such ceiling: on
+ * tests/corpus sparse.bin (99% zero bytes, runs up to 97 bytes) the block path
+ * writes 112,862 bytes where this codec's own gate accepted the frame and
+ * wrote 2,486,454 -- a 22x loss that the shape tests alone cannot see, because
+ * the deltas of a zero field are perfectly int8-shaped.
+ *
+ * So screen the head of the payload for run structure before paying for the
+ * prefix probe or the two encode passes. A sample that is at least half
+ * covered by runs of four or more identical bytes is data the block path will
+ * beat by a wide margin, and declining here is exactly the "must fall through
+ * to the normal encoder" rule the header states. The cheap rungs' shapes have
+ * no such runs: the x-ray test shape's two byte lanes alternate every sample,
+ * so nothing there covers four in a row. */
+#define DPCM1_RUN_SCAN 8192u
+#define DPCM1_RUN_MIN  4u
+
+static int dpcm1_run_dense(const uint8_t *in, uint32_t n)
+{
+    uint32_t m = (n < DPCM1_RUN_SCAN) ? n : DPCM1_RUN_SCAN;
+    uint32_t i = 0u, covered = 0u;
+
+    while (i < m) {
+        uint8_t v = in[i];
+        uint32_t j = i + 1u;
+
+        while (j < m && in[j] == v) ++j;
+        if (j - i >= DPCM1_RUN_MIN) covered += j - i;
+        i = j;
+    }
+    return covered * 2u >= m;
+}
+
 /* Smallest even p <= min(4096, n-2) where the 16 bytes [p-16,p) are all zero,
  * the sample at p is nonzero (so p is the end of the zero run, the start of
  * the signal), and the next 64 deltas have at least 60 int8 fits with mean
@@ -128,6 +163,7 @@ int zpse_dpcm1_encode(const uint8_t *in, uint32_t n,
     if (out_len != 0) *out_len = 0u;
     if (in == 0 || out == 0 || out_len == 0) return ZPSE_DPCM1_DECLINE;
     if (n < 4u || (n & 1u) != 0u) return ZPSE_DPCM1_DECLINE;
+    if (dpcm1_run_dense(in, n)) return ZPSE_DPCM1_DECLINE;
 
     prefix = dpcm1_prefix(in, n);
     if ((prefix & 1u) != 0u || prefix > n - 2u) return ZPSE_DPCM1_DECLINE;
