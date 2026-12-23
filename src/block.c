@@ -2570,34 +2570,26 @@ static int zpse_block_lz_level(uint32_t speed)
  * repetitive corpora but 575-610 MB/s on the text-shaped ones, against
  * 2.3-2.5 GB/s for the tile encoder on the same blocks. So a level that
  * offers the candidate on every block pays several trials' worth of time
- * for a form that usually loses -- which is why only MAX used to offer it.
+ * for a form that usually loses.
  *
  * Before the full pass, the same question is asked on the head of the
- * block: the match finder encodes ZPSE_LZ_SCREEN_BYTES of it, the shape the
- * sweep wants prices the same span with the probe's own machinery, and the
- * pass only goes ahead when the LZ form wins that sample by the shared
- * screen (ZPSE_LZ4_SCREEN_NUM / ZPSE_LZ4_SCREEN_SAMPLES below; the per-level
- * ZPSE_LZ_SCREEN_* margins are historical). The screen is a lower bound on
- * the win, so it can only cost a block the ratio a full pass would have
- * bought on a sample that lies -- and it is what makes the candidate
- * affordable outside MAX: a block with nothing to find never reaches the
- * match finder at all, and the shapes that do reach it keep their 2.0-2.6:1
- * (see the acceleration table above).
+ * block: the match finder encodes ZPSE_LZ_SCREEN_BYTES of it, the sweep
+ * prices the same span with the probe's own machinery, and the pass only
+ * goes ahead when the LZ form wins that sample by the shared screen
+ * (ZPSE_LZ4_SCREEN_NUM / ZPSE_LZ4_SCREEN_SAMPLES below). The screen is a
+ * lower bound on the win, so it can only cost a block the ratio a full
+ * pass would have bought on a sample that lies -- and it is what makes
+ * the candidate affordable: a block with nothing to find never reaches
+ * the match finder at all.
  *
  * The sample is 1 KiB, and that is a measurement rather than a default: at
  * MAX, zeros_burst's LZ form is taken at 12.23:1 with a 1 KiB sample, 11.55
  * with 2 KiB, 10.22 with 4 and 10.18 with 8, because a sample bigger than
  * the burst spacing describes the block no better while giving the tile side
- * a bigger span to win on. Historically prose's win on the sample lay between
- * MAX's margin (accepted) and the default's (rejected), which is where the
- * old per-level threshold sat; the LZ4 screen is now shared by every level.
- *
- * Those per-level margins are historical: they were the encode side of the
- * same trade the acceleration factor made on the decode side -- a deeper
- * level paid a pass for a smaller sample win, MAX's being the smallest of
- * the four so the ladder could not invert (tests/suites/test_levels.c pins
- * that). Levels 5-9 now share one LZ4 screen and one decode bill; only
- * trials and tie_field differ down the ladder. */
+ * a bigger span to win on. A longer sample also measured worse on the
+ * columnar corpus and on the ladder ordering. Levels 5-9 share one LZ4
+ * screen and one decode bill; only trials and tie_field differ down the
+ * ladder. */
 #ifndef ZPSE_LZ_SCREEN_BYTES
 /* 1 KiB, and a longer sample was tried and refused.
  *
@@ -2907,7 +2899,7 @@ static int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
 
 /* Is this LZ stream worth taking? Smaller than the tile winner (or the
  * sweep found nothing at all, in which case there is no tile stream to
- * compare against), inside the level's acceleration factor, and smaller by
+ * compare against), inside the shared acceleration factor, and smaller by
  * enough to pay for the decode it gives up. The count is walked lazily in
  * the body, once the size gate has passed; it cannot be zero from the walker
  * (which returns at least one), but the division guard is kept as "no
@@ -5022,12 +5014,12 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * to choose between two streams a tenth of a percent apart is exactly
      * the case this is for.
      *
-     * So the pass runs first, its verdict is the level's own screen margin
-     * (the same one the later stage asks), and a block the screen convicts
-     * is written from the finder without the sweep. The guard that is left is
-     * zpse_block_lz_wins' acceleration factor: a stream whose commands are
-     * too long to decode inside this level's bill is refused however small it
-     * is, so the form still cannot trade decode for size here.
+     * So the pass runs first, its verdict is the shared screen margin (the
+     * same one the later stage asks), and a block the screen convicts is
+     * written from the finder without the sweep. The guard that is left is
+     * zpse_block_lz_wins' shared acceleration factor: a stream whose commands
+     * are too long to decode inside the shared bill is refused however small
+     * it is, so the form still cannot trade decode for size here.
      *
      * What this cannot have is the sweep's own total to compare against, so
      * the trade is bounded by the screen's error -- a sample it gets wrong
@@ -5390,7 +5382,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             /* Smaller is not enough: an LZ4 stream and a tile stream decode
              * at speeds that have nothing to do with their ratio, so the win
              * also has to be big enough to pay for the decode it gives up and
-             * the LZ4 command loop has to be inside this level's acceleration
+             * the LZ4 command loop has to be inside the shared acceleration
              * factor. Both tests are in zpse_block_lz_wins, with the
              * measurements they came from. */
             if (rc == ZPSE_OK &&

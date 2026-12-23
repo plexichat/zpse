@@ -120,6 +120,7 @@ uint32_t zpse_cpu_caps(void)
                         unsigned int d7 = 0;
                         __get_cpuid_count(7, 0, &a7, &b7, &c7, &d7);
                         (void)a7;
+                        (void)c7;
                         (void)d7;
                         if (b7 & (1u << 5)) {
                             caps |= (uint32_t)ZPSE_CPU_AVX2;
