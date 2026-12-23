@@ -4194,7 +4194,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * itself. When it did, the late screen reuses these for the identical
      * first-sample part and only re-asks the best_total-dependent part. */
     uint32_t lz_cache[2] = {0u, UINT32_MAX};
-    uint8_t *tdst = e->cand;
+    uint8_t *tdst;
     uint32_t tcap = blk_budget(n, ZPSE_E_SZ_CAND);
     /* Per-slot floor, filled once before the trial loop (see there). */
     uint32_t fl[ZPSE_MAX_CAND];

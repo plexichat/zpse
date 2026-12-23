@@ -604,15 +604,14 @@ static ZPSE_MASK_AVX2 int zpse_mask_runs_avx2(
         if (pos[7] > (uint32_t)nt || mp[7] > (uint32_t)k)
             goto reject;
 
-        /* Only the miss runs write bits: (r + i) is odd exactly when i has
-         * the parity opposite to r, so start at that i and step by two. This
-         * visits the same indices, in the same order, as testing every i
-         * against the old ((r + i) & 1u) branch -- r is a multiple of 8 here
-         * so the first miss run is i = 1 and `from` is the chunk-local
-         * pos[i - 1] (the `(i == 0) ? base` guard is kept for the general
-         * case). Byte-identical set_range calls, four instead of eight. */
-        for (i = (r & 1u) ^ 1u; i < 8u; i += 2u) {
-            uint32_t from = (i == 0u) ? base : pos[i - 1u];
+        /* Only the miss runs write bits: r is a multiple of 8 here, so the
+         * miss runs are the odd indices. Step by two from i = 1, visiting
+         * the same indices in the same order as testing every i against
+         * ((r + i) & 1u), with `from` the chunk-local pos[i - 1]. This is
+         * byte-identical to the scalar set_range calls, four instead of
+         * eight. */
+        for (i = 1u; i < 8u; i += 2u) {
+            uint32_t from = pos[i - 1u];
 
             if (pos[i] > from)
                 zpse_mask_set_range(words, from, pos[i] - from);
