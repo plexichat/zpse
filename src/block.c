@@ -896,19 +896,8 @@ int zpse_block_decode_ex(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,
         }
     }
 
-    /* PHASE5: payload CRC iff the block flag tags it.
-     *
-     * ZPSE_SKIP_CRC_VERIFY is a measurement arm, never a shipped
-     * configuration: it drops the pass and the compare, so a bench can
-     * price the checksum's share of decode. That share is the ceiling on
-     * any fusion of the CRC into the inverse -- a fused loop still pays
-     * one `crc32` step per eight bytes, so it can only save the second
-     * read, which is a fraction of what this arm removes. */
-#ifndef ZPSE_SKIP_CRC_VERIFY
-#define ZPSE_SKIP_CRC_VERIFY 0
-#endif
+    /* Payload CRC iff the block flag tags it. */
     if ((h.block_flags & ZPSE_B_CRC) != 0) {
-#if !ZPSE_SKIP_CRC_VERIFY
         uint32_t calc;
 
         /* A one-value plane is the dense constant form (Sec. 6.3), and
@@ -929,7 +918,6 @@ int zpse_block_decode_ex(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,
         if (calc != h.decoded_crc32c) {
             return ZPSE_BAD_PAYLOAD_CRC;
         }
-#endif /* !ZPSE_SKIP_CRC_VERIFY */
     }
 
     if (out_len_out != 0) {
@@ -3250,25 +3238,6 @@ static int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 #ifndef ZPSE_ASCII_PAGE_SAMPLE
 #define ZPSE_ASCII_PAGE_SAMPLE 1024u
 #endif
-#ifndef ZPSE_ASCII_PAGE_MID
-/* Price the middle of a page as well as its two ends.
- *
- * Two 512-byte tiles at each end are the cheap conviction the page gate was
- * measured at, and on Silesia that costs 186 KB of a 212 MB corpus against the
- * 2 KiB span that was sized for a 64 KiB block. The question this knob exists
- * for is whether a third sample in the middle recovers that difference at less
- * than the 16.6% of the page's cycles the gate costs: a page whose ends are
- * prose and whose middle is a literal run is the case two ends cannot see, and
- * convicting it writes the seven-bit form over a shape the sweep would have
- * priced better.
- *
- * Measured, and refused: Silesia goes 115 924 420 -> 115 874 767 (-49 653
- * bytes, 0.023 of a point) and the mixed corpus -1 445 with the dumps byte
- * identical, but the gate is a sixth of those pages' encodes and the third
- * window costs half again as much: Silesia reads 149.5 against 156.4 MB/s
- * (-4.4%). A fortieth of a point is not worth 4% of the rate, so 0 ships. */
-#define ZPSE_ASCII_PAGE_MID 0
-#endif
 /* One tile an end on a page, and it is a measurement.
  *
  * Two 512-byte windows per end was the knee when the span itself was chosen
@@ -3389,20 +3358,6 @@ static int zpse_block_ascii_gate(ZpseEncoder *e, const uint8_t *in,
             if (t == UINT32_MAX || t <= alim) {
                 return 0;
             }
-#if ZPSE_ASCII_PAGE_MID
-            /* A third window, halfway along, on a block long enough for it not
-             * to overlap either end (see ZPSE_ASCII_PAGE_MID). */
-            if (n > 2u * pn) {
-                prefix_ok = 1;
-                t = zpse_block_proxy_exact(e, in + (n - pn) / 2u, pn, n,
-                                           tids[j], scs[j], in, metas[j],
-                                           tiles, alim, 1, &prefix_ok);
-
-                if (t == UINT32_MAX || t <= alim) {
-                    return 0;
-                }
-            }
-#endif
         }
     }
     return 1;
