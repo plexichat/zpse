@@ -89,23 +89,6 @@
 #include "zpse/rlefast.h"
 #include "zpse/tile.h"
 
-/* The persistent encode pool is an addition to parallel.h. Detect it by the
- * size macro it ships, so this file still builds against a parallel.h that
- * predates it: without the macro the pool path below compiles away and the
- * original per-slab zpse_compress_frame_stream() call (which is the serial
- * encoder at one worker / without ZPSE_MT) runs unchanged. The __has_include
- * branch is a fallback for a build that carries the pool in its own header. */
-#if defined(ZPSE_MT) && defined(ZPSE_ENCODE_POOL_SCRATCH_SIZE)
-#define ZPSE_CLI_HAVE_ENCODE_POOL 1
-#elif defined(__has_include)
-#if __has_include("zpse/encode_pool.h")
-#include "zpse/encode_pool.h"
-#if defined(ZPSE_MT) && defined(ZPSE_ENCODE_POOL_SCRATCH_SIZE)
-#define ZPSE_CLI_HAVE_ENCODE_POOL 1
-#endif
-#endif
-#endif
-
 #if defined(_MSC_VER)
 #define ZPSE_CLI_ALIGNED(align, size) _aligned_malloc((size), (align))
 #define ZPSE_CLI_FREE(p) _aligned_free(p)
@@ -1578,7 +1561,7 @@ static int encode_stream(const char *in_path, const char *out_path,
     uint8_t *slot_mem = NULL;
     int *ready = NULL;
     uint32_t *lens = NULL;
-#if defined(ZPSE_CLI_HAVE_ENCODE_POOL)
+#if defined(ZPSE_MT)
     /* One pool for the whole stream: the workers stay alive across slabs, so
      * a page stream does not pay a thread start/join per 64-block slab. Its
      * scratch and the per-worker arenas are caller-owned and live to the end
@@ -1792,7 +1775,7 @@ static int encode_stream(const char *in_path, const char *out_path,
             goto done;
         }
     }
-#if defined(ZPSE_CLI_HAVE_ENCODE_POOL)
+#if defined(ZPSE_MT)
     /* One set of encode workers for the whole stream. Only build it when the
      * workers are actually the point: at one worker (or with a thin slot_mem
      * that can only hold one slot per worker) the streamed call already runs
@@ -1851,7 +1834,7 @@ static int encode_stream(const char *in_path, const char *out_path,
             {
                 int erc;
 
-#if defined(ZPSE_CLI_HAVE_ENCODE_POOL)
+#if defined(ZPSE_MT)
                 /* The pool keeps the same workers (and the same static
                  * block-to-worker assignment) across slabs, so the stream is
                  * byte for byte the one the per-slab call writes. Fall back to
@@ -1928,7 +1911,7 @@ static int encode_stream(const char *in_path, const char *out_path,
     fo = NULL;
     rc = 0;
 done:
-#if defined(ZPSE_CLI_HAVE_ENCODE_POOL)
+#if defined(ZPSE_MT)
     /* Stop and join the workers before anything they could touch (the output
      * stream, the mapped input) is released. This single block covers every
      * exit: slab errors, index failures, and a failed fclose all goto done. */
