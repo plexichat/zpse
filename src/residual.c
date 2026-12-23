@@ -56,13 +56,10 @@
 
 #if defined(__x86_64__) || defined(_M_X64)
 #if defined(__GNUC__) && !defined(_MSC_VER)
-#define ZPSE_RES_BMI2 __attribute__((target("bmi2"), aligned(64)))
 #define ZPSE_RES_HAVE_BMI2 1
 #elif defined(__BMI2__)
-#define ZPSE_RES_BMI2
 #define ZPSE_RES_HAVE_BMI2 1
 #else
-#define ZPSE_RES_BMI2
 #define ZPSE_RES_HAVE_BMI2 0
 #endif
 #else

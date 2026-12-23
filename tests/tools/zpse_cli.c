@@ -357,14 +357,6 @@ static void free_arenas(void **a, unsigned threads)
  *
  * Returns 0 on success, 1 on any failure, matching write_file. A failure
  * removes the partial output, because this path writes as it goes. */
-/* Worst case for one compressed block: the long header plus a maximum-size
- * block. The streamed decoder no longer sizes every slot this way -- it uses
- * header_size + fh->nominal_block_size, which is 16x smaller for a 4 KiB page
- * frame -- but this is the bound a block can never exceed, and the reference
- * for the "variable-size block in a page frame" guard in reader_fill. */
-#define ZPSE_CLI_DEC_SLOT \
-    ((size_t)ZPSE_BLOCK_HEADER_SIZE + (size_t)ZPSE_MAX_BLOCK_SIZE)
-
 /* The output write, on its own thread.
  *
  * A streaming decode is three phases per batch -- read the frame, decode the
@@ -893,8 +885,8 @@ static void reader_fill(ZpseCliReader *r, ZpseCliInBatch *b)
             r->error = 1;
             return;
         }
-        /* The slot holds header_size + nominal bytes, not the old fixed
-         * 64 KiB ZPSE_CLI_DEC_SLOT: a page frame saves 16x here. Blocks whose
+        /* The slot holds header_size + nominal bytes, not a fixed 64 KiB
+         * slot: a page frame saves 16x here. Blocks whose
          * uncompressed size is below nominal (the short tail, or a frame of
          * variable-size blocks) still fit, so the per-block loop below keeps
          * working. A block that cannot fit is refused rather than allowed to
