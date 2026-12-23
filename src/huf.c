@@ -725,10 +725,7 @@ static int huf_decode4(const uint16_t *dt, const uint8_t *ib[ZPSE_HUF_STREAMS],
     uint8_t *p1 = ob[1];
     uint8_t *p2 = ob[2];
     uint8_t *p3 = ob[3];
-    uint64_t a0 = 0u;
-    uint64_t a1 = 0u;
-    uint64_t a2 = 0u;
-    uint64_t a3 = 0u;
+    uint64_t a0, a1, a2, a3;
     uint32_t b0 = 0u;
     uint32_t b1 = 0u;
     uint32_t b2 = 0u;

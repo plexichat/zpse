@@ -3357,7 +3357,6 @@ int zpse_segment_encode(ZpseEncoder *e, ZpseLaneState *lanes,
                  * second operand in the payload's hot lines). */
                 rep_off[slot] = seg_pos;
                 rep_pos[slot] = pos;
-                rep_key[slot] = key;
                 pos += rlen;
                 /* A record with a mask or a residual is not a constant
                  * tile, which is what the general path records here. */

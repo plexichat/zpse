@@ -56,7 +56,6 @@ uint32_t zpse_lz_cmd_count(const uint8_t *payload, uint32_t len)
     last = end - 5u;
     while (p < last) {
         uint32_t ll;
-        uint32_t ml;
         uint8_t tok = *p++;
 
         ll = (uint32_t)tok >> 4;
@@ -89,15 +88,13 @@ uint32_t zpse_lz_cmd_count(const uint8_t *payload, uint32_t len)
             break;
         }
         p += 2u; /* little-endian match distance */
-        ml = (uint32_t)(tok & 15u);
-        if (ml == 15u) {
+        if ((tok & 15u) == 15u) {
             uint8_t b;
             do {
                 if (p >= end) {
                     return cmds ? cmds : 1u;
                 }
                 b = *p++;
-                ml += (uint32_t)b;
             } while (b == 255u);
         }
         cmds++;

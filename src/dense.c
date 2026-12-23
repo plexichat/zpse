@@ -977,7 +977,6 @@ ZPSE_HOT static int dense_record(uint32_t nt, const uint8_t *payload,
                 x = xhat;
             }
             out[p] = x;
-            second[lane] = xhat;
             last[lane] = x;
         }
     } else if (pred == (uint8_t)ZPSE_P_LANE_DELTA) {

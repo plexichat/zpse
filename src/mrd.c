@@ -244,11 +244,10 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
             prev = s;
         }
         if (zero_run >= MRD_MIN_RUN) {
-            ctrl_off += mrd_emit_run(cs + ctrl_off, zero_run);
+            (void)mrd_emit_run(cs + ctrl_off, zero_run);
         } else {
             uint32_t k;
             for (k = 0u; k < zero_run; ++k) cs[ctrl_off + k] = 0u;
-            ctrl_off += zero_run;
         }
     }
 

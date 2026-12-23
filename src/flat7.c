@@ -480,7 +480,6 @@ int zpse_flat7_header_check(const uint8_t *in, size_t in_len,
         if (packed_len != out_len) {
             return ZPSE_BAD_HEADER;
         }
-        expected = (size_t)out_len;
     }
 
     need = FLAT7_HEADER_SIZE + (size_t)packed_len;
