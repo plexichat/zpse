@@ -15,8 +15,8 @@
 #define IN_CAP  ZPSE_MAX_BLOCK_SIZE
 #define OUT_CAP (ZPSE_MAX_BLOCK_SIZE + ZPSE_BLOCK_HEADER_SIZE + 256)
 
-static unsigned char enc_arena[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char dec_arena[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char enc_arena[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char dec_arena[ZPSE_DEC_ARENA_SIZE];
 static uint8_t in[IN_CAP];
 static uint8_t comp[OUT_CAP];
 static uint8_t out[IN_CAP];

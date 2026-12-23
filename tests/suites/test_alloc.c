@@ -19,8 +19,8 @@
 #define WF_RLEFAST_FLAG (UINT32_C(1) << 15)
 #define WF_F64FAST_FLAG (UINT32_C(1) << 16)
 
-static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char ea[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char da[ZPSE_DEC_ARENA_SIZE];
 static uint8_t in[N];
 static uint8_t comp[300000];
 static uint8_t out[N + 64u];

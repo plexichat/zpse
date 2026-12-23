@@ -7,8 +7,10 @@
 #    must match -- that is what proves the SIMD kernels are bit-exact
 #    replacements and that the encoder's candidate order cannot change a
 #    compressed byte;
-#  - a -Wpedantic -Werror build of the amalgamation, and a build of every
-#    translation unit on its own (the headers are meant to stand alone);
+#  - a -Wpedantic -Werror build of the amalgamation, a build of every
+#    translation unit on its own, and a compile check of every public header
+#    alone in C11 and C++17;
+#  - the suites with AddressSanitizer and UndefinedBehaviorSanitizer;
 #  - the same suites on Windows under MSYS2, since the codec has
 #    MSVC/MinGW-specific paths.
 name: tests
@@ -76,21 +78,25 @@ jobs:
           ${{ matrix.cc }} -std=c11 -O2 -Wall -Wextra -Iinclude tests/tools/enc_profile.c src/zpse_unity.c -o /tmp/enc_profile
           /tmp/enc_profile 1 zeros | head -20
 
+  sanitize:
+    name: linux / asan+ubsan
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Suites with AddressSanitizer and UBSan
+        run: CC=clang bash tests/runners/run_asan.sh
+
   windows-msvc:
     name: windows / msvc
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
-      - name: Parallel encoder suite (MSVC, Win32 threads)
+      - name: Suites and parity (MSVC, Win32 threads)
         shell: cmd
-        # The MSYS2 job builds with gcc, so this is the only place the
-        # CreateThread / InterlockedIncrement half of the parallel encoder
-        # is compiled and run by the compiler it ships to.
-        run: |
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set "VS=%%i"
-          call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
-          cl /nologo /std:c11 /O2 /W4 /DZPSE_MT /Iinclude tests\suites\test_parallel.c src\zpse_unity.c /Fe:test_parallel.exe
-          test_parallel.exe
+        # The MSYS2 job builds with gcc; this runs all normal suites and
+        # the parity digest on MSVC, including the CreateThread and
+        # InterlockedIncrement half of the parallel encoder.
+        run: tests\runners\run_msvc.cmd
 
   windows:
     name: windows / msys2 gcc

@@ -27,8 +27,8 @@
 #include <string.h>
 #include "zpse/zpse.h"
 
-static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char ea[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char da[ZPSE_DEC_ARENA_SIZE];
 
 #define PAGE 4096u
 /* 0..7 unique and compressible, 8..15 copies of them, 16..17 two copies of one

@@ -7,8 +7,8 @@
 #include <stdint.h>
 #include "zpse/zpse.h"
 
-static uint8_t g_enc[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static uint8_t g_dec[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static uint8_t g_enc[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static uint8_t g_dec[ZPSE_DEC_ARENA_SIZE];
 
 static int fails = 0;
 

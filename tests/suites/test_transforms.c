@@ -22,11 +22,11 @@
 
 #define MAXN 65536u
 
-static uint8_t in[MAXN] __attribute__((aligned(64)));
-static uint8_t out[MAXN] __attribute__((aligned(64)));
+_Alignas(64) static uint8_t in[MAXN];
+_Alignas(64) static uint8_t out[MAXN];
 /* A w=2 split of a 64 KiB block is two 32 KiB planes. */
-static uint8_t planes[16][32768] __attribute__((aligned(64)));
-static uint8_t ref[16][32768] __attribute__((aligned(64)));
+_Alignas(64) static uint8_t planes[16][32768];
+_Alignas(64) static uint8_t ref[16][32768];
 
 static int is_delta(unsigned id)
 {

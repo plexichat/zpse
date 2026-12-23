@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# Opt-in AddressSanitizer + UndefinedBehaviorSanitizer harness. It is NOT
-# wired into the normal test runners: invoke it explicitly when you want to
-# hunt memory bugs (e.g. in the new FLAT code). It builds src/zpse_unity.c
-# together with each suite in tests/suites/ using
+# AddressSanitizer + UndefinedBehaviorSanitizer harness. It is separate from
+# the normal test runner and runs in the Linux sanitizer CI job. It builds
+# src/zpse_unity.c together with each suite in tests/runners/suites.txt using
 #   -fsanitize=address,undefined -fno-omit-frame-pointer -g
 # and runs every resulting binary, reporting a clear pass/fail summary.
 #
-# Mirrors tests/runners/run.sh: same suite list, same repo-relative paths,
-# same tmp layout (a sibling "zpse-tests-asan" dir so sanitizer binaries do
-# not clobber the normal ones). Only the temp dir is written; the repo is
+# Mirrors tests/runners/run.sh: same shared suite list and repo-relative
+# paths, and a sibling "zpse-tests-asan" temp dir so sanitizer binaries do
+# not clobber the normal ones. Only the temp dir is written; the repo is
 # never modified.
 #
 # Run from anywhere. Uses $CC (default gcc). Exits 0 only when every suite
@@ -69,10 +68,12 @@ if ! "$probe_bin" >/dev/null 2>&1; then
     exit 2
 fi
 
-# Union of the suite lists parsed from run.ps1 and run.sh (run.sh is the
-# superset, adding test_parallel and test_pagedict). Build all of them so a
-# memory bug in any suite -- including the new FLAT paths -- is surfaced.
-suites="test_roundtrip test_transforms test_hostile test_units test_stride3 test_dense test_decide test_fillpred test_lz test_huf test_ascii test_levels test_frame test_alloc test_parallel test_sizes test_colref test_colcorpus test_pagedict test_pageforms"
+suites=""
+while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    line="${line//[[:space:]]/}"
+    [ -n "$line" ] && suites="$suites $line"
+done < "$repo/tests/runners/suites.txt"
 
 pass=0
 fail=0

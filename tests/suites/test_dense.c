@@ -26,7 +26,7 @@
 #include "zpse/segment.h"
 #include "zpse/status.h"
 
-static unsigned char DARENA[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char DARENA[ZPSE_DEC_ARENA_SIZE];
 static uint8_t seg[2 * ZPSE_DENSE_MAX_LEN];
 static uint8_t out[ZPSE_DENSE_MAX_LEN];
 static uint8_t seqout[2 * ZPSE_DENSE_MAX_LEN];
@@ -701,7 +701,7 @@ static void maximal_record(void)
  * smaller for that segment length). Both halves matter: an emitter that
  * misses a constant plane costs bytes it did not have to, and one that
  * claims a dense record for a non-constant plane decodes wrongly. */
-static unsigned char EARENA[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char EARENA[ZPSE_ENC_ARENA_SIZE];
 
 /* Does the dense form beat 10-byte all-hit tiles at this length? */
 static int dense_smaller(uint32_t n)

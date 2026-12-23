@@ -24,8 +24,8 @@
 #define FRAME_N   (256u * 1024u) /* 4 blocks at 64 KiB, 16 at 16 KiB */
 #define BLK       65536u
 
-static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char ea[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char da[ZPSE_DEC_ARENA_SIZE];
 
 static uint8_t in[FRAME_N];
 static uint8_t comp[FRAME_N + 2u * BLK];

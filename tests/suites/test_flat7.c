@@ -307,6 +307,71 @@ static void test_entropy_gate(void)
           "should(): low-entropy cyclic ASCII declined");
 }
 
+/* 7b. Fixed dictionary-like text fixture for the ratio-safe gate. It always
+ *     runs, so CI does not rely on SILESIA_DIR being present. Short entries
+ *     repeat with varying combinations and line numbers, matching the shape
+ *     of a real dictionary text file: the block codec wins, so FLAT7 must
+ *     decline it. */
+static void f7_fill_text_fixture(size_t n)
+{
+    static const char *const entries[] = {
+        "abandon: to leave a place or person for ever",
+        "abstract: existing in thought or as an idea",
+        "academy: a place where special skills are taught",
+        "account: a record of money or events",
+        "acquire: to gain or come to hold something",
+        "address: to speak to or write to a person",
+        "advance: to move forward or make progress",
+        "against: in opposition to a person or plan",
+        "already: before the present time or earlier",
+        "analyse: to study the parts of a whole",
+        "ancient: belonging to the distant past",
+        "another: one more or a different person",
+        "appear: to become visible or seem to be",
+        "arrange: to put things in a useful order",
+        "arrive: to reach a place at the end of a trip",
+        "assume: to take something as true without proof"
+    };
+    size_t off = 0u;
+    uint32_t k = 0u;
+
+    while (off < n) {
+        char line[192];
+        int len = snprintf(line, sizeof line, "%s; %s; %s; %u\n",
+                           entries[k & 15u], entries[(k * 5u + 1u) & 15u],
+                           entries[(k * 11u + 7u) & 15u], k);
+
+        if (len <= 0) {
+            memset(f7_in + off, ' ', n - off);
+            break;
+        }
+        if ((size_t)len > n - off) {
+            len = (int)(n - off);
+        }
+        memcpy(f7_in + off, line, (size_t)len);
+        off += (size_t)len;
+        k++;
+    }
+}
+
+static void test_text_fixture(void)
+{
+    const size_t n = 65536u;
+    size_t clen = 0u;
+    int rc;
+
+    f7_fill_text_fixture(n);
+    rc = zpse_flat7_should(f7_in, n, 0u, 0, sizeof f7_frame);
+    CHECK(rc == 0, "text fixture: should() false, ratio-safe gate declines (%d)",
+          rc);
+    rc = zpse_flat7_encode(f7_in, n, f7_frame, sizeof f7_frame, &clen);
+    CHECK(rc == ZPSE_BAD_HEADER,
+          "text fixture: encode declines with BAD_HEADER (%s)",
+          zpse_status_name(rc));
+    CHECK(clen == 0u, "text fixture: encode leaves out_len unchanged (%lu)",
+          (unsigned long)clen);
+}
+
 /* 8. A real all-ASCII file: the Silesia webster corpus. Its redundancy makes
  *    the block codec win by ~2.10:1, so the ratio-safe gate must DECLINE it
  *    (webster goes out as an ordinary PSE1 frame, not FLAT7). The path comes
@@ -414,6 +479,7 @@ int main(void)
     test_decode_no_write();
     test_unpack_parity();
     test_entropy_gate();
+    test_text_fixture();
     test_webster();
     test_refusal_guards();
     test_indexed_not_flat7();

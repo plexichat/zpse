@@ -189,10 +189,13 @@ bash tests/runners/run.sh
 ```
 
 The runner builds and runs every suite in `tests/suites/`, runs the
-default/forced-scalar/trial-order parity and fuzz checks, builds the `ZPSE_MT`
-parallel suite, runs the no-allocator symbol check, tests page kernels with
-`ZPSE_AVX2_ABI_OK=0`, and performs a CLI round-trip smoke check.
-`tests/runners/run.ps1` is the PowerShell twin.
+default/forced-scalar/trial-order parity and fuzz checks, builds and runs the
+`ZPSE_MT` parallel suite, runs the no-allocator symbol check, compiles every
+public header alone in C11 and C++17, tests page kernels with
+`ZPSE_AVX2_ABI_OK=0`, and performs single-threaded and multi-threaded CLI
+round-trip smoke checks. `tests/runners/run.ps1` is the PowerShell twin;
+`tests/runners/run_msvc.cmd` runs all suites and parity under MSVC. The
+shared suite list is `tests/runners/suites.txt`.
 
 Run the allocation check on its own with:
 
@@ -203,8 +206,9 @@ bash tests/runners/check_no_alloc.sh
 It compiles `src/zpse_unity.c` for the default and `-DZPSE_MT` configurations,
 syntax-checks the AVX2 path, compiles the standalone vendored LZ4 unit, and
 fails on any undefined allocator, memory-mapping or runtime-TLS helper symbol.
-The optional sanitizer harness is
-`tests/runners/run_asan.sh` (not part of the normal runner).
+The sanitizer harness is `tests/runners/run_asan.sh`; it runs in the Linux
+`asan+ubsan` CI job and can be run locally. Run the header check on its own
+with `bash tests/runners/check_headers.sh`.
 
 AVX2 kernels are selected at runtime by `zpse_cpu_caps()`, and scalar
 fallbacks are kept bit-identical. GCC on Windows cannot pass 32-byte stack
@@ -253,7 +257,7 @@ zpse_cli uncol IN OUT.csv      rebuild the CSV byte for byte
 zpse_cli colcheck IN.csv       verify both columnar and text ratios
 ```
 
-Common options: `-l N` selects a level, `-b BYTES` sets block size (default
+Common options: `-l N` selects a level (default 6), `-b BYTES` sets block size (default
 65536, maximum 262144; use 4096 for page tests), `-t N` selects workers,
 `-x` appends the FrameIndex, `-c` emits and verifies payload CRC32-C, `-F`
 selects the one-pass LZ4/RAW mode, and `-R` tries a REPACK frame on compress.
@@ -285,6 +289,7 @@ output.
 
 ## Documentation
 
+* [`CHANGELOG.md`](CHANGELOG.md) — release notes and breaking changes.
 * [`docs/HISTORY.md`](docs/HISTORY.md) — design history, rejected experiments
   and measurements that changed the implementation.
 * [`docs/page-dictionary.md`](docs/page-dictionary.md) — caller-side page

@@ -12,8 +12,8 @@
 #include "zpse/dpcm1.h"
 #include "zpse/mrd.h"
 
-static unsigned char enc_arena[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char dec_arena[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char enc_arena[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char dec_arena[ZPSE_DEC_ARENA_SIZE];
 static uint8_t input[2048];
 static uint8_t comp[8192];
 static uint8_t work[8192];

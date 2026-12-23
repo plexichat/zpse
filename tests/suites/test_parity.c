@@ -12,8 +12,8 @@
 #include <string.h>
 #include "zpse/zpse.h"
 
-static unsigned char enc_arena[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char dec_arena[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char enc_arena[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char dec_arena[ZPSE_DEC_ARENA_SIZE];
 static uint8_t in[65536];
 static uint8_t comp[200000];
 static uint8_t out[65536];

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Expects a C compiler on PATH (CC, default gcc). POSIX twin of
-# tests/run.ps1: same suites, same flags, same checks, same exit
-# convention -- build each suite against src/zpse_unity.c and run it,
+# tests/runners/run.ps1: same suite list from tests/runners/suites.txt,
+# same flags, same checks, same exit convention -- build each suite against
+# src/zpse_unity.c and run it,
 # then build tests/test_parity.c and tests/test_fuzz.c
 # in three modes (default (runtime SIMD dispatch), -DZPSE_FORCE_SCALAR and
 # -DZPSE_FORCE_TRIAL_SWAP) and require every mode's digest and per-case
@@ -43,9 +44,29 @@ same() {
     [ "$(<"$1")" = "$(<"$2")" ]
 }
 
+suites=""
+while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    line="${line//[[:space:]]/}"
+    [ -n "$line" ] && suites="$suites $line"
+done < "$repo/tests/runners/suites.txt"
+
 fail=0
 
-for t in test_roundtrip test_transforms test_hostile test_units test_stride3 test_dense test_decide test_fillpred test_lz test_huf test_ascii test_levels test_frame test_alloc test_parallel test_sizes test_colref test_colcorpus test_pagedict test_pageforms test_flat7 test_nt_alignment; do
+# Every suite in tests/suites/ must run: the parity and fuzz suites run below
+# in three builds each, and every other test_*.c must be in suites.txt.
+for f in "$repo"/tests/suites/test_*.c; do
+    t="$(basename "$f" .c)"
+    case "$t" in
+    test_parity | test_fuzz) continue ;;
+    esac
+    case " $suites " in
+    *" $t "*) ;;
+    *) echo "SUITE NOT LISTED: $t"; fail=1 ;;
+    esac
+done
+
+for t in $suites; do
     src="$repo/tests/suites/$t.c"
     bin="$tmp/$t$exe"
     echo "=== build $t ==="
@@ -133,6 +154,14 @@ done
 echo "=== no allocation symbols ==="
 if ! bash "$repo/tests/runners/check_no_alloc.sh"; then
     echo "ALLOCATION CHECK FAILED"
+    fail=1
+fi
+
+# Every public header must stand alone, in C11 and C++17 when a C++ compiler
+# is available.
+echo "=== public headers compile alone ==="
+if ! bash "$repo/tests/runners/check_headers.sh"; then
+    echo "HEADER CHECK FAILED"
     fail=1
 fi
 
@@ -244,6 +273,30 @@ if [ "$fail" -eq 0 ]; then
         fail=1
     elif ! same "$ascii_in" "$ascii_out"; then
         echo "CLI FAILURE: round-trip mismatch (ascii prose)"
+        fail=1
+    fi
+fi
+
+# Multi-threaded CLI smoke check: the worker-pool encode and decode paths
+# must produce the same bytes as the single-worker paths.
+echo "=== CLI smoke check (multi-threaded, -t 2) ==="
+cli_mt="$tmp/zpse_cli.mt$exe"
+# shellcheck disable=SC2086
+if ! "$CC" -std=c11 -O2 -Wall -Wextra $mt_flags -I "$inc" \
+    "$cli_src" "$unity" -o "$cli_mt"; then
+    echo "BUILD FAILED: zpse_cli (multi-threaded smoke check)"
+    fail=1
+elif [ "$fail" -eq 0 ]; then
+    mt_frame="$tmp/cli_mt.zpse"
+    mt_out="$tmp/cli_mt.out"
+    if ! "$cli_mt" c -t 2 -l 6 -b 4096 -x "$ascii_in" "$mt_frame"; then
+        echo "CLI FAILURE: multi-threaded compress (c -t 2 -l 6 -b 4096 -x)"
+        fail=1
+    elif ! "$cli_mt" d -t 2 "$mt_frame" "$mt_out"; then
+        echo "CLI FAILURE: multi-threaded decompress (d -t 2)"
+        fail=1
+    elif ! same "$ascii_in" "$mt_out"; then
+        echo "CLI FAILURE: round-trip mismatch (multi-threaded ascii prose)"
         fail=1
     fi
 fi
