@@ -2392,83 +2392,14 @@ static void zpse_block_swap_cand(uint8_t tids[ZPSE_MAX_CAND],
 /* ---- The LZ4 form's decode bill, one global acceleration factor ---- *
  *
  * An LZ4 stream decodes at the speed of its own command loop, so its rate
- * follows the AVERAGE RUN LENGTH between LZ4 sequences.
- * Measured on this corpus, in bytes of output per command: 5.6 -> 0.6 GB/s
- * (prose), 9 -> 1.2 (json), 17 -> 2.9 (var strings), 64 -> 8.8 (sparse),
- * 128 -> 8.4 (geo), 246 -> 24 (zeros). A tile stream decodes at 5-13 GB/s
- * whatever it holds (~12 GB/s on the shapes this encoder picks), so the two
- * cross at about ZPSE_LZ_BPC_CROSS output bytes per command and the only
- * question a block has to answer is how much decode speed it will trade for
- * size.
- *
- * That trade was historically expressed as an ACCELERATION FACTOR A -- the
- * same idea as zstd's -1/-2/-4, moved to the decode side: the form was taken
- * when its commands averaged at least ZPSE_LZ_BPC_CROSS / A output bytes,
- * i.e. when the LZ stream was expected to decode at least A times SLOWER than
- * the tile stream it replaces. A = 2 is the 48 bytes per command this rule
- * used to be hard-coded to (and it is nearly inert: it keeps LZ only for
- * blocks whose runs are long enough to out-decode the tiles); a large A buys
- * ratio on text and pays for it in decode rate. Levels no longer name their
- * own A: there is one global bill, taken from the default row's accel in
- * zpse_lz_min_bpc below.
- *
- * The levels were swept with every value in turn, on the four text cases and
- * a repetitive one, against the tile stream's own 1.09:1 at ~14 GB/s. The
- * numbers quoted below are those historical measurements (the codec has since
- * been replaced by LZ4); the ladder's ordering is what they settled:
- *
- *   A=2  (48 B/cmd)  no text case moves; the shipped rule before this knob.
- *   A=4  (24 B/cmd)  no text case moves either: var_string, the longest-run
- *                    text shape here, sits just under 24 bytes per command.
- *   A=8  (12 B/cmd)  var_string 1.09 -> 2.52 at 2.6 GB/s, and log_lines
- *                    1.09 -> 1.68 at 2.0 (part of its blocks clear the bar).
- *   A=12 (8 B/cmd)   + json_rows 1.09 -> 2.05 at 1.1 GB/s and log_lines the
- *                    rest of the way to 2.63 at 1.5. This is the value the
- *                    two deepest levels ship.
- *   A=16 (6 B/cmd)   unchanged from A=12: prose sits at 5.6 bytes per
- *                    command, just under the bar.
- *   A=24 (4 B/cmd)   + prose, at MAX only: text_en 1.09 -> 1.33 at 0.6 GB/s.
- *                    At the time the default level did not take it because
- *                    its sample margin (1.25) rejected prose before this rule
- *                    was asked; MAX's (1.0625) did not. Those per-level
- *                    margins are historical -- the LZ4 screen is now shared.
- *
- * So A=12 was the setting that bought the structured-text cases while keeping
- * a GB/s decoder, and A=24 bought prose at a command-loop 0.6 GB/s. Those
- * per-level numbers are historical: levels 5-9 now share one decode bill and
- * one LZ4 screen, and only trials and tie_field vary down the ladder. */
+ * follows the average run length between sequences. The form is taken when
+ * its commands average at least ZPSE_LZ_BPC_CROSS / ZPSE_LZ_ACCEL output
+ * bytes. Every level shares this one bill. */
 #ifndef ZPSE_LZ_BPC_CROSS
 #define ZPSE_LZ_BPC_CROSS 96u
 #endif
-#ifndef ZPSE_LZ_ACCEL_MAX
-#define ZPSE_LZ_ACCEL_MAX 24u
-#endif
-#ifndef ZPSE_LZ_ACCEL_BALANCED
-#define ZPSE_LZ_ACCEL_BALANCED 12u /* historical: level 5, 8 bytes/command */
-#endif
-#ifndef ZPSE_LZ_ACCEL_L7
-#define ZPSE_LZ_ACCEL_L7 16u       /* historical: levels 6-7, 6 bytes/command */
-#endif
-#ifndef ZPSE_LZ_ACCEL_L8
-#define ZPSE_LZ_ACCEL_L8 20u       /* historical: level 8, 4.8 bytes/command */
-#endif
-
-/* The sample margins, in sixteenths: the win on the sample a level will pay
- * a match-finder pass for is 16 / num. Smaller is looser. These per-level
- * numbers are historical -- since raw LZ4 there is one fixed screen at every
- * level (ZPSE_LZ4_SCREEN_NUM / ZPSE_LZ4_SCREEN_SAMPLES below). */
-#ifndef ZPSE_LZ_SCREEN_NUM_MAX
-#define ZPSE_LZ_SCREEN_NUM_MAX 17u /* historical: 1.0625x, levels 8-9 */
-#endif
-#ifndef ZPSE_LZ_SCREEN_NUM_L7
-#define ZPSE_LZ_SCREEN_NUM_L7 18u      /* historical: 1.125x, level 7 */
-#endif
-#ifndef ZPSE_LZ_SCREEN_NUM_L6
-#define ZPSE_LZ_SCREEN_NUM_L6 19u      /* historical: 1.1875x, level 6 */
-#endif
-#ifndef ZPSE_LZ_SCREEN_NUM_BALANCED
-#define ZPSE_LZ_SCREEN_NUM_BALANCED 20u /* historical: 1.25x, level 5 */
-#endif
+#define ZPSE_LZ_ACCEL 16u
+#define ZPSE_LZ_MIN_BPC (ZPSE_LZ_BPC_CROSS / ZPSE_LZ_ACCEL)
 
 /* The smallest win that pays for the LZ form's slower decode. A stream one
  * byte smaller is not worth trading a 12 GB/s decoder for a command loop,
@@ -2482,52 +2413,22 @@ static void zpse_block_swap_cand(uint8_t tids[ZPSE_MAX_CAND],
 
 /* ---- The effort ladder, one row per level --------------------------- *
  *
- * Every knob that decides WHICH shape a level writes is in this table. The
- * table exists because the thresholds it replaces made the ladder shorter
- * than it claimed to be: the sweep tested `lvl >= 5`, `lvl >= 7`, `lvl >= 9`
- * and `lvl <= 2`, so levels 2, 4, 6 and 8 evaluated every test exactly as
- * their neighbour below did and were aliases of it, not rungs. A level that
- * appears on the ladder has to be a level, so each row differs from the row
- * above it in at least one column and the columns are ordered so that the
- * deeper row can only choose from a superset of the same shapes:
+ * Each row sets the full-block trial cap and the guarded tie-field cut.
+ * The prescreen width (level 1 cheap, 2-9 full) and the every-plane
+ * pricing (5-9) are single thresholds shared by whole tiers of the ladder,
+ * and live in zpse_enc_speed's comment in include/zpse/constants.h.
  *
- *   trials      full block encodes the sweep may spend; 0 = every survivor
- *               (a level that tries more candidates can only take a smaller
- *               total, never a larger one).
- *   screen_num  the LZ sample margin in sixteenths -- the win on the sample
- *               that pays for a match-finder pass is 16/num. Smaller num is
- *               a looser margin, and a pass that runs can only be kept when
- *               it is smaller, so the deeper row is never the larger one.
- *   samples     how many samples the screen may spend (2 = head and middle,
- *               1 = head only). A screen that refuses fewer passes keeps
- *               more candidates, which again can only lower the total.
- *   accel       the LZ decode bill (ZPSE_LZ_BPC_CROSS / accel bytes per
- *               command); a larger factor accepts streams with shorter runs,
- *               so it is a superset of the row above for the same reason.
+ *   trials      full block encodes the sweep may spend; 0 = every survivor.
  *   tie_field   1 = cut a guarded full-size field to its best two on price
  *               alone (see ZPSE_TIE_KEEP); 0 = only when the third price is
- *               inside the near-tie band. Cutting trials can only raise a
- *               block's total, so the column is non-increasing down the
- *               ladder and the deeper row still chooses from a superset.
- *
- * Levels 1-4 write no LZ form, so their LZ columns are zero and unused. At
- * levels 5-9 the LZ columns no longer differentiate levels either: one shared
- * screen and one bill (the default row's accel), so only trials and tie_field
- * vary by level. The prescreen width (level 1 cheap, 2-9 full) and the
- * every-plane pricing (5-9) are not here: they are single thresholds shared
- * by whole tiers of the ladder, and they live in zpse_enc_speed's own comment
- * in include/zpse/constants.h. */
+ *               inside the near-tie band. */
 typedef struct {
     uint8_t trials;
-    uint8_t screen_num;
-    uint8_t samples;
-    uint8_t accel;
     uint8_t tie_field;
 } ZpseLevel;
 
-/* Level 4's rung: one more full-block trial than level 3, and nothing
- * else -- the last rung before the LZ columns open at BALANCED. Built at 3
- * it is level 3 exactly, which is the fold its measurement compares. */
+/* Level 4's rung: one more full-block trial than level 3, and nothing else
+ * -- the last rung before BALANCED. */
 #ifndef ZPSE_L4_TRIALS
 #define ZPSE_L4_TRIALS 4u
 #endif
@@ -2592,37 +2493,25 @@ typedef struct {
 
 static const ZpseLevel zpse_level[10] = {
     /* 0: never used -- an empty level field normalises to BALANCED. */
-    { 0u, 0u, 0u, 0u, 0u },
+    { 0u, 0u },
     /* 1 FASTEST: the probe's winner only, no match finder. */
-    { 1u, 0u, 0u, 0u, 0u },
+    { 1u, 0u },
     /* 2: full nine-predictor prescreen, two trials. */
-    { 2u, 0u, 0u, 0u, 0u },
+    { 2u, 0u },
     /* 3 FASTER: the same prescreen, three trials. */
-    { 3u, 0u, 0u, 0u, 0u },
+    { 3u, 0u },
     /* 4: four trials, still no match finder. */
-    { (uint8_t)ZPSE_L4_TRIALS, 0u, 0u, 0u, 0u },
-    /* 5 BALANCED: every survivor, and a guarded field cut to its best two on
-     * price. The 1.25x screen and 8 B/command in the columns are historical;
-     * the LZ4 screen and bill are shared by every level. */
-    { 0u, (uint8_t)ZPSE_LZ_SCREEN_NUM_BALANCED, 2u,
-      (uint8_t)ZPSE_LZ_ACCEL_BALANCED, 1u },
-    /* 6 (default): the same trials and field cut as 5. The old 1.1875x screen
-     * and 6 B/command (0.64% smaller on Silesia at the time: 126,090,987
-     * against 126,902,432 bytes, 315 against 316 MB/s over six interleaved
-     * rounds) are historical -- the LZ4 screen and bill are shared. */
-    { 0u, (uint8_t)ZPSE_LZ_SCREEN_NUM_L6, 2u, (uint8_t)ZPSE_LZ_ACCEL_L7, 1u },
-    /* 7: the same trials and field cut as 5/6; the old 1.125x margin and
-     * unchanged bill are historical, since the LZ4 screen and bill are shared. */
-    { 0u, (uint8_t)ZPSE_LZ_SCREEN_NUM_L7, 2u, (uint8_t)ZPSE_LZ_ACCEL_L7, 1u },
-    /* 8: every survivor, no tied-field cut. The old 1.0625x margin, two
-     * samples and 5 B/command are historical -- the LZ4 screen and bill are
-     * shared. */
-    { 0u, (uint8_t)ZPSE_LZ_SCREEN_NUM_MAX, 2u, (uint8_t)ZPSE_LZ_ACCEL_L8, 0u },
-    /* 9 MAX: every survivor, no field cut; MAX adds Huffman (ZPSE_ENC_HUF).
-     * The old head-sample-only, 4 B/command numbers are historical: the LZ4
-     * screen and bill are shared by every level. */
-    { 0u, (uint8_t)ZPSE_LZ_SCREEN_NUM_MAX, 1u,
-      (uint8_t)ZPSE_LZ_ACCEL_MAX, 0u }
+    { (uint8_t)ZPSE_L4_TRIALS, 0u },
+    /* 5 BALANCED: every survivor, and a guarded field cut to its best two. */
+    { 0u, 1u },
+    /* 6 (default): the same trials and field cut as 5. */
+    { 0u, 1u },
+    /* 7: the same trials and field cut as 5/6. */
+    { 0u, 1u },
+    /* 8: every survivor, no tied-field cut. */
+    { 0u, 0u },
+    /* 9 MAX: every survivor, no field cut; MAX adds Huffman (ZPSE_ENC_HUF). */
+    { 0u, 0u }
 };
 
 /* The row for a level number (1-9). An out-of-range level cannot reach here
@@ -2632,30 +2521,10 @@ static const ZpseLevel *zpse_level_row(uint32_t lvl)
     return &zpse_level[lvl <= 9u ? lvl : 9u];
 }
 
-/* Minimum output bytes per LZ command.
- *
- * The LZ payload is now a raw LZ4 block, so every effort level writes the
- * identical stream for a given block: there is no lazy pass, wider table or
- * stronger finder for a deeper level to buy. A level-dependent threshold
- * would therefore only let a deeper level ACCEPT a block a shallower one
- * refused, which makes the ladder invert instead of getting smaller. The
- * threshold is pinned to the default row's accel so the LZ decision is the
- * same at every level. */
+/* LZ screen parameters. The LZ decision uses ZPSE_LZ_MIN_BPC at every
+ * level because raw LZ4 writes the same stream at every effort level. */
 #define ZPSE_LZ4_SCREEN_NUM 18u
 #define ZPSE_LZ4_SCREEN_SAMPLES 2u
-
-static uint32_t zpse_lz_min_bpc(void)
-{
-    uint32_t accel;
-    uint32_t bpc;
-
-    accel = (uint32_t)zpse_level_row(ZPSE_ENC_SPEED_DEFAULT)->accel;
-    if (accel == 0u) {
-        accel = 1u;
-    }
-    bpc = (uint32_t)ZPSE_LZ_BPC_CROSS / accel;
-    return bpc == 0u ? 1u : bpc;
-}
 
 /* Does this encoder Huffman code a winning LZ payload? Either the caller
  * asked (ZPSE_ENC_HUF), or the level is deep enough that its own trade is
@@ -3077,7 +2946,7 @@ static int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
      * The encoder leaves a nonzero placeholder so discarded streams need no
      * walk; a winning stream must carry the same bytes as before. */
     zpse_store_u32le(stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 4u, lz_cmds);
-    if (lz_cmds != 0u && n / lz_cmds < zpse_lz_min_bpc()) {
+    if (lz_cmds != 0u && n / lz_cmds < ZPSE_LZ_MIN_BPC) {
         return 0;
     }
     return 1;
@@ -5467,9 +5336,9 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * level without it, and a block it wins is a copy loop to decode instead
      * of a tile reconstruction. Which levels run the match finder at all is
      * zpse_block_lz_level (BALANCED and deeper price every block), and what
-     * they will trade for it is the level's acceleration
-     * factor (see ZPSE_LZ_ACCEL_*): the match finder is a full pass over the
-     * block, so it is the most expensive candidate in the sweep. */
+     * they will trade for it is the shared acceleration factor (see
+     * ZPSE_LZ_ACCEL): the match finder is a full pass over the block, so it
+     * is the most expensive candidate in the sweep. */
     if (!lz_done &&
         zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
         e->lz != 0) {

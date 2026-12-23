@@ -41,11 +41,6 @@ typedef struct ZpseBlockHeader {
     uint8_t  header_size;
 } ZpseBlockHeader;
 
-typedef struct ZpseSegmentDirEntry {
-    uint32_t payload_offset; /* relative to payloads area start */
-    uint32_t payload_size;   /* incl. 8-B segment header */
-} ZpseSegmentDirEntry;
-
 typedef struct ZpseSegmentHeader {
     uint32_t segment_decoded_size;
     uint16_t tile_count;
