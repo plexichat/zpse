@@ -12,6 +12,11 @@
 uint32_t zpse_text_encode(const uint8_t *in, uint32_t n, uint8_t *dst,
                           uint32_t cap);
 
+/* Same as zpse_text_encode for input whose bytes are all <128, but omits the
+   eligibility scan. The caller must have already proved the input is ASCII. */
+uint32_t zpse_text_encode_ascii(const uint8_t *in, uint32_t n, uint8_t *dst,
+                                uint32_t cap);
+
 /* Unpack a 7-bit payload to exactly n bytes. The only structural constraint
    is in_len == n - (n>>3); every bit pattern is legal payload. Returns 0 on
    success, negative on a length mismatch or a truncated final group. */

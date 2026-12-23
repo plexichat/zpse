@@ -74,6 +74,14 @@ int zpse_flat_decode_ex(uint8_t codec, uint8_t param,
                         const uint8_t *payload, uint32_t payload_len,
                         uint8_t *out, uint32_t n, uint32_t dec_flags);
 
+/* Same as zpse_flat_decode_ex, and updates *last_out to out for the caller's
+ * hot-destination guard. A NULL last_out gives the plain zpse_flat_decode_ex
+ * behaviour. */
+int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
+                            const uint8_t *payload, uint32_t payload_len,
+                            uint8_t *out, uint32_t n, uint32_t dec_flags,
+                            const uint8_t **last_out);
+
 #ifdef __cplusplus
 }
 #endif

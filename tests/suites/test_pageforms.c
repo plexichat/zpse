@@ -25,12 +25,6 @@
 #include "zpse/constants.h"
 #include "zpse/text.h"
 
-/* The TEXT page form (sync 0x50BA) is the latest wire addition. Keep the
- * fallback so this suite preprocesses before constants.h lands it. */
-#ifndef ZPSE_BLOCK_SYNC_TEXT
-#define ZPSE_BLOCK_SYNC_TEXT ((uint16_t)0x50BA)
-#endif
-
 /* The TEXT payload is a finder-free 7-bit pack (8 ASCII bytes -> 7 payload
  * bytes), not the old static-BPE token stream. The property test below carries
  * its own independent pack/unpack model, so no generated table is pulled into

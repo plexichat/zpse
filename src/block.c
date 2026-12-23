@@ -5,11 +5,14 @@
 #include "zpse/constants.h"
 #include "zpse/crc32c.h"
 #include "zpse/dense.h"
+#include "zpse/flat.h"
 #include "zpse/huf.h"
 #include "zpse/lz.h"
+#include "zpse/pagefast.h"
 #include "zpse/predictor.h"
 #include "zpse/segment.h"
 #include "zpse/status.h"
+#include "zpse/text.h"
 #include "zpse/tile.h"
 #include "zpse/transform.h"
 #include "zpse/types.h"
@@ -28,41 +31,6 @@
  * whichever form those blocks used (measured: 1.2 us memcpy against 3.3 us NT
  * for a reused 64 KiB buffer), so the guard is shared across paths. */
 #include "ntout.h"
-
-/* The FLAT page form (sync 0x50B9) is the ONE page path at every level. Its
- * sync and codec ids come from constants.h; the decoder lives in flat.h. Do
- * not include flat.h here: it declares the codecs as an enum while
- * constants.h defines the same names as macros, so a TU that has both would
- * not preprocess. These prototypes keep this file buildable on its own. */
-int zpse_flat_decode(uint8_t codec, uint8_t param, const uint8_t *payload,
-                     uint32_t payload_len, uint8_t *out, uint32_t n);
-int zpse_flat_decode_ex(uint8_t codec, uint8_t param, const uint8_t *payload,
-                        uint32_t payload_len, uint8_t *out, uint32_t n,
-                        uint32_t dec_flags);
-int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
-                            const uint8_t *payload, uint32_t payload_len,
-                            uint8_t *out, uint32_t n, uint32_t dec_flags,
-                            const uint8_t **last_out);
-
-/* The TEXT page form (sync 0x50BA) keeps its codec in text.c. As with FLAT,
- * include no codec header: block.c declares only what it calls, so this file
- * still preprocesses and type-checks before text.h lands. The header parser
- * and serializer are already declared by zpse/types.h. */
-#ifndef ZPSE_BLOCK_SYNC_TEXT
-#define ZPSE_BLOCK_SYNC_TEXT ((uint16_t)0x50BA)
-#endif
-uint32_t zpse_text_encode(const uint8_t *in, uint32_t n, uint8_t *dst,
-                          uint32_t cap);
-int zpse_text_decode(const uint8_t *in, uint32_t in_len, uint8_t *out,
-                     uint32_t n);
-uint32_t zpse_text_price(const uint8_t *in, uint32_t n);
-/* Byte-identical to zpse_text_encode for ASCII input, but omits the ASCII
- * eligibility scan: every caller has already proved every byte <128 (the gate
- * and zpse_text_price below). Declared locally because the public text.h is
- * intentionally not included here (see the note above). */
-uint32_t zpse_text_encode_ascii(const uint8_t *in, uint32_t n, uint8_t *dst,
-                                uint32_t cap);
-#include "zpse/pagefast.h"
 
 /* Capacity of the transform sweep's candidate list, and of one candidate's
  * transform metadata. The list used to hold three shapes -- RAW_BYTES,

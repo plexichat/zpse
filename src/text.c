@@ -12,12 +12,6 @@
  * normally consumes the reconstructed 4 KiB immediately. */
 #define ZPSE_TEXT_NT_MIN 65536u
 
-/* Internal entry point used by block.c after its ASCII gate has already
- * scanned the input. Byte-identical to zpse_text_encode on eligible input but
- * without the redundant eligibility scan. Not part of the public text.h API. */
-uint32_t zpse_text_encode_ascii(const uint8_t *in, uint32_t n, uint8_t *dst,
-                                uint32_t cap);
-
 /* ---- Payload form: finder-free 7-bit pack ------------------------------- *
  * Every input byte must be ASCII (<128). Eight bytes become seven: bit 7i+k
  * of the packed group is bit k of input byte i. This is the identical layout
