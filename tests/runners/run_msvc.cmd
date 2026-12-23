@@ -1,16 +1,20 @@
 @echo off
 setlocal enabledelayedexpansion
 rem Run every normal test suite plus test_parity under MSVC with Win32 threads.
-rem Loads the latest x64 C toolchain with vswhere when cl.exe is not already set.
+rem Loads the latest x64 C toolchain with vswhere when cl.exe is not already on PATH.
 set "REPO=%~dp0..\.."
 for %%I in ("%REPO%") do set "REPO=%%~fI"
 if defined VSCMD_VER goto have_vc
+where cl >nul 2>nul
+if not errorlevel 1 goto have_vc
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto no_vswhere
 set "VS="
 for /f "usebackq tokens=*" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%I"
 if not defined VS goto no_vs
-call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
+call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul 2>nul
+if errorlevel 1 goto vc_failed
+where cl >nul 2>nul
 if errorlevel 1 goto vc_failed
 :have_vc
 if not exist "%TEMP%\zpse-tests-msvc" mkdir "%TEMP%\zpse-tests-msvc"

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compile every public header on its own. A header must include its own
-# dependencies, in C11 and in C++17 when a C++ compiler is available.
+# dependencies, in C11 and in C++17. Both compilers are required: a missing
+# C++ compiler is a failure, not a skipped check.
 #
 # Run from anywhere. Uses $CC (default gcc) and $CXX (default: first of g++,
 # clang++, c++ on PATH). Exits 0 with "HEADERS OK" only when all checks pass.
@@ -23,6 +24,11 @@ if [ -z "$CXX" ]; then
     done
 fi
 
+if [ -z "$CXX" ]; then
+    echo "HEADER CHECK FAILED: C++ compiler not found (set CXX)"
+    exit 1
+fi
+
 fail=0
 for h in "$inc"/zpse/*.h; do
     base="$(basename "$h")"
@@ -33,23 +39,17 @@ for h in "$inc"/zpse/*.h; do
         echo "FAIL: $base (C11)"
         fail=1
     fi
-    if [ -n "$CXX" ]; then
-        cppsrc="$tmp/hdr_${base}.cpp"
-        printf '#include "zpse/%s"\nint main() { return 0; }\n' "$base" > "$cppsrc"
-        if ! "$CXX" -std=c++17 -O2 -Wall -Wextra -Werror -I "$inc" \
-            -fsyntax-only "$cppsrc"; then
-            echo "FAIL: $base (C++17)"
-            fail=1
-        fi
+    cppsrc="$tmp/hdr_${base}.cpp"
+    printf '#include "zpse/%s"\nint main() { return 0; }\n' "$base" > "$cppsrc"
+    if ! "$CXX" -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror -I "$inc" \
+        -fsyntax-only "$cppsrc"; then
+        echo "FAIL: $base (C++17)"
+        fail=1
     fi
 done
 
 if [ "$fail" -eq 0 ]; then
-    if [ -n "$CXX" ]; then
-        echo "HEADERS OK (C11 + C++17)"
-    else
-        echo "HEADERS OK (C11; C++ compiler not found)"
-    fi
+    echo "HEADERS OK (C11 + C++17)"
 else
     echo "HEADER CHECK FAILED"
 fi

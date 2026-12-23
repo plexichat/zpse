@@ -78,6 +78,16 @@ done < "$repo/tests/runners/suites.txt"
 pass=0
 fail=0
 total=0
+for f in "$repo"/tests/suites/test_*.c; do
+    t="$(basename "$f" .c)"
+    case "$t" in
+    test_parity | test_fuzz) continue ;;
+    esac
+    case " $suites " in
+    *" $t "*) ;;
+    *) echo "SUITE NOT LISTED: $t"; fail=$((fail + 1)) ;;
+    esac
+done
 for t in $suites; do
     total=$((total + 1))
     src="$repo/tests/suites/$t.c"

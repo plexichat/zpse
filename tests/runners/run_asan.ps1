@@ -59,6 +59,11 @@ $suites = Get-Content (Join-Path $repo "tests/runners/suites.txt") |
 
 $pass = 0
 $fail = 0
+foreach ($f in (Get-ChildItem (Join-Path $repo "tests/suites/test_*.c"))) {
+    $n = $f.BaseName
+    if ($n -eq "test_parity" -or $n -eq "test_fuzz") { continue }
+    if ($suites -notcontains $n) { Write-Output "SUITE NOT LISTED: $n"; $fail++ }
+}
 foreach ($t in $suites) {
     $src = Join-Path $repo "tests/suites/$t.c"
     $exe = Join-Path $tmp "$t.asan.exe"

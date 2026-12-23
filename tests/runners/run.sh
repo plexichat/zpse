@@ -277,8 +277,8 @@ if [ "$fail" -eq 0 ]; then
     fi
 fi
 
-# Multi-threaded CLI smoke check: the worker-pool encode and decode paths
-# must produce the same bytes as the single-worker paths.
+# Multi-threaded CLI smoke check: the worker-pool encode must write the same
+# frame as one worker, and the multi-threaded decode must round-trip it.
 echo "=== CLI smoke check (multi-threaded, -t 2) ==="
 cli_mt="$tmp/zpse_cli.mt$exe"
 # shellcheck disable=SC2086
@@ -287,10 +287,17 @@ if ! "$CC" -std=c11 -O2 -Wall -Wextra $mt_flags -I "$inc" \
     echo "BUILD FAILED: zpse_cli (multi-threaded smoke check)"
     fail=1
 elif [ "$fail" -eq 0 ]; then
+    st_frame="$tmp/cli_st.zpse"
     mt_frame="$tmp/cli_mt.zpse"
     mt_out="$tmp/cli_mt.out"
-    if ! "$cli_mt" c -t 2 -l 6 -b 4096 -x "$ascii_in" "$mt_frame"; then
+    if ! "$cli_mt" c -t 1 -l 6 -b 4096 -x "$ascii_in" "$st_frame"; then
+        echo "CLI FAILURE: single-worker compress (c -t 1 -l 6 -b 4096 -x)"
+        fail=1
+    elif ! "$cli_mt" c -t 2 -l 6 -b 4096 -x "$ascii_in" "$mt_frame"; then
         echo "CLI FAILURE: multi-threaded compress (c -t 2 -l 6 -b 4096 -x)"
+        fail=1
+    elif ! same "$st_frame" "$mt_frame"; then
+        echo "CLI FAILURE: frame mismatch (1 worker vs 2 workers)"
         fail=1
     elif ! "$cli_mt" d -t 2 "$mt_frame" "$mt_out"; then
         echo "CLI FAILURE: multi-threaded decompress (d -t 2)"

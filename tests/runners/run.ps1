@@ -159,6 +159,10 @@ $cxx = $null
 foreach ($cand in @("g++", "clang++", "c++")) {
     if (Get-Command $cand -ErrorAction SilentlyContinue) { $cxx = $cand; break }
 }
+if (-not $cxx) {
+    Write-Output "FAIL: C++ compiler not found (set CXX)"
+    $hdrFail = 1
+}
 foreach ($h in (Get-ChildItem (Join-Path $inc "zpse/*.h") | Sort-Object Name)) {
     $base = $h.Name
     $csrc = Join-Path $tmp "hdr_$base.c"
@@ -168,7 +172,7 @@ foreach ($h in (Get-ChildItem (Join-Path $inc "zpse/*.h") | Sort-Object Name)) {
     if ($cxx) {
         $cppsrc = Join-Path $tmp "hdr_$base.cpp"
         Set-Content -Path $cppsrc -Value "#include `"zpse/$base`"`nint main() { return 0; }" -Encoding ASCII
-        & $cxx -std=c++17 -O2 -Wall -Wextra -Werror -I $inc -fsyntax-only $cppsrc 2>&1
+        & $cxx -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror -I $inc -fsyntax-only $cppsrc 2>&1
         if ($LASTEXITCODE -ne 0) { Write-Output "FAIL: $base (C++17)"; $hdrFail = 1 }
     }
 }
@@ -256,11 +260,21 @@ if ($LASTEXITCODE -ne 0) {
     Write-Output "BUILD FAILED: zpse_cli (multi-threaded smoke check)"
     $fail = 1
 } elseif ($asciiIn -and (Test-Path $asciiIn)) {
+    $stFrame = Join-Path $tmp "cli_st.zpse"
     $mtFrame = Join-Path $tmp "cli_mt.zpse"
     $mtOut = Join-Path $tmp "cli_mt.out"
+    & $cliMt c -t 1 -l 6 -b 4096 -x $asciiIn $stFrame 2>&1 | Out-Null
+    $stRc = $LASTEXITCODE
     & $cliMt c -t 2 -l 6 -b 4096 -x $asciiIn $mtFrame 2>&1 | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    $mtRc = $LASTEXITCODE
+    if ($stRc -ne 0) {
+        Write-Output "CLI FAILURE: single-worker compress (c -t 1 -l 6 -b 4096 -x)"
+        $fail = 1
+    } elseif ($mtRc -ne 0) {
         Write-Output "CLI FAILURE: multi-threaded compress (c -t 2 -l 6 -b 4096 -x)"
+        $fail = 1
+    } elseif (-not (Same-File $stFrame $mtFrame)) {
+        Write-Output "CLI FAILURE: frame mismatch (1 worker vs 2 workers)"
         $fail = 1
     } else {
         & $cliMt d -t 2 $mtFrame $mtOut 2>&1 | Out-Null
