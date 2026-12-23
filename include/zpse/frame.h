@@ -45,7 +45,7 @@ int zpse_frame_encode(ZpseEncoder *e, const uint8_t *in, size_t n,
 /* Same, with the FrameIndex appended when with_index is nonzero. The
  * index costs 16 + 8 per block bytes and one cheap walk over the block
  * headers (their sizes are already in them), and it is what makes
- * zpse_frame_seek O(1) instead of a scan. */
+ * zpse_frame_seek_ex O(1) instead of a scan. */
 int zpse_frame_encode_ex(ZpseEncoder *e, const uint8_t *in, size_t n,
                          uint32_t nominal_block_size,
                          uint8_t *out, size_t out_cap, size_t *out_len_out,
@@ -69,15 +69,10 @@ int zpse_frame_index_resolve(const uint8_t *in, size_t in_len,
                              uint32_t *count_out);
 
 /* Internal: decode one block addressed by a validated index entry. Performs
- * the per-entry bounds, block-header and identity checks that
- * zpse_frame_seek does after locating the entry, then decodes the block.
- * Callers must have validated the header and index first, normally with
- * zpse_frame_index_resolve. `out_len_out` may be null. */
-int zpse_block_at(ZpseDecoder *d, const uint8_t *in, size_t in_len,
-                  uint32_t off, uint32_t size, uint32_t seq,
-                  uint8_t *output, uint32_t out_cap, uint32_t *out_len_out);
-
-/* Same, with decoder hints (ZPSE_DEC_*). */
+ * the per-entry bounds, block-header and identity checks, then decodes the
+ * block. Callers must have validated the header and index first, normally
+ * with zpse_frame_index_resolve. `out_len_out` may be null. `dec_flags`
+ * holds decoder hints (ZPSE_DEC_*). */
 int zpse_block_at_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
                      uint32_t off, uint32_t size, uint32_t seq,
                      uint8_t *output, uint32_t out_cap,
@@ -94,20 +89,16 @@ int zpse_frame_index_validate(const ZpseFrameHeader *fh, const uint8_t *idx,
                               size_t idx_len, uint32_t count,
                               const uint32_t *offsets, const uint32_t *sizes);
 
-/* Decode exactly one block of a frame, using its FrameIndex. `output`
- * must hold that block's uncompressed size (at most 64 KiB); the frame
- * header's nominal_block_size bounds it, and the block's own header is
- * checked against the index entry. Random access is the reason the format
- * keeps every block independent; this is the entry point that uses it.
+/* Decode exactly one block of a frame, using its FrameIndex, with decoder
+ * hints (ZPSE_DEC_*). `output` must hold that block's uncompressed size (at
+ * most 64 KiB); the frame header's nominal_block_size bounds it, and the
+ * block's own header is checked against the index entry. Random access is
+ * the reason the format keeps every block independent; this is the entry
+ * point that uses it.
  *
  * Returns ZPSE_OK with *out_len_out set, or a negative status. A frame
  * without an index, a block index past the end, and an entry that does
  * not describe a block are all refusals, not scans. */
-int zpse_frame_seek(ZpseDecoder *d, const uint8_t *in, size_t in_len,
-                    uint32_t block_index, uint8_t *output, uint32_t out_cap,
-                    uint32_t *out_len_out);
-
-/* Same, with decoder hints (ZPSE_DEC_*). */
 int zpse_frame_seek_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
                        uint32_t block_index, uint8_t *output,
                        uint32_t out_cap, uint32_t *out_len_out,

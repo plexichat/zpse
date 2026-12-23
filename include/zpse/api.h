@@ -98,7 +98,7 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
                              uint32_t dec_flags, void *dec_arena);
 
 /* Same as zpse_compress_frame_ex, with the FrameIndex appended so the
- * result can be read block by block in any order (zpse_frame_seek). The
+ * result can be read block by block in any order (zpse_seek_frame). The
  * index costs 16 + 8 bytes per block. */
 int zpse_compress_frame_indexed(const uint8_t *in, size_t n,
                                 uint8_t *out, size_t out_cap,

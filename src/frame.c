@@ -442,7 +442,7 @@ static int zpse_frame_index_check(const uint8_t *in, size_t in_len,
     count = zpse_load_u32le(in + off + 4u);
     /* Guard the size_t multiply against wrap on 32-bit hosts: a hostile
      * count near 2^32 would otherwise wrap `need` small and pass the check
-     * below, then overrun the entry reads in zpse_frame_seek. */
+     * below, then overrun the entry reads in zpse_frame_seek_ex. */
     if ((uint64_t)count * (uint64_t)ZPSE_INDEX_ENTRY_SIZE >
         (uint64_t)((size_t)-1 - (size_t)ZPSE_INDEX_HEADER_SIZE)) {
         return ZPSE_TRUNCATED;
@@ -587,12 +587,12 @@ int zpse_frame_index_validate(const ZpseFrameHeader *fh, const uint8_t *idx,
     return ZPSE_OK;
 }
 
-/* Decode one block addressed by a validated index entry. This is the tail of
- * zpse_frame_seek: the caller has already read the frame header and validated
- * the index as a whole, so all that remains is the per-entry bounds, block
- * header and identity checks, then the block decode. The parallel decoder
- * hands its workers entries resolved once by zpse_frame_index_resolve and
- * calls this directly, so the index CRC is not recomputed per block. */
+/* Decode one block addressed by a validated index entry. The caller has
+ * already read the frame header and validated the index as a whole, so all
+ * that remains is the per-entry bounds, block header and identity checks,
+ * then the block decode. The parallel decoder hands its workers entries
+ * resolved once by zpse_frame_index_resolve and calls this directly, so the
+ * index CRC is not recomputed per block. */
 int zpse_block_at_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
                      uint32_t off, uint32_t size, uint32_t seq,
                      uint8_t *output, uint32_t out_cap,
@@ -638,14 +638,6 @@ int zpse_block_at_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
     return ZPSE_OK;
 }
 
-int zpse_block_at(ZpseDecoder *d, const uint8_t *in, size_t in_len,
-                  uint32_t off, uint32_t size, uint32_t seq,
-                  uint8_t *output, uint32_t out_cap, uint32_t *out_len_out)
-{
-    return zpse_block_at_ex(d, in, in_len, off, size, seq, output, out_cap,
-                            out_len_out, 0u);
-}
-
 int zpse_frame_seek_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
                        uint32_t block_index, uint8_t *output,
                        uint32_t out_cap, uint32_t *out_len_out,
@@ -680,14 +672,6 @@ int zpse_frame_seek_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
                                         (size_t)ZPSE_INDEX_ENTRY_SIZE + 4u);
     return zpse_block_at_ex(d, in, in_len, off, size, block_index, output,
                             out_cap, out_len_out, dec_flags);
-}
-
-int zpse_frame_seek(ZpseDecoder *d, const uint8_t *in, size_t in_len,
-                    uint32_t block_index, uint8_t *output, uint32_t out_cap,
-                    uint32_t *out_len_out)
-{
-    return zpse_frame_seek_ex(d, in, in_len, block_index, output, out_cap,
-                              out_len_out, 0u);
 }
 
 int zpse_frame_write_index(uint8_t *out, size_t pos, size_t out_cap,

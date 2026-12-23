@@ -860,7 +860,7 @@ static void zpse_mt_dec_worker(ZpseMtDecJob *j, void *arena)
                 room = j->nominal;
             }
             /* The index was validated once by the caller; read this block's
-             * entry and let zpse_block_at do the per-entry checks and decode. */
+             * entry and let zpse_block_at_ex do the per-entry checks and decode. */
             blk_off = zpse_load_u32le(j->entries +
                                       i * (size_t)ZPSE_INDEX_ENTRY_SIZE);
             blk_size = zpse_load_u32le(j->entries +
