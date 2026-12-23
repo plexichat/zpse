@@ -44,26 +44,11 @@
  * when the TU is built without -mssse3/-msse2. MSVC needs none. */
 #if defined(__GNUC__) && ZPSE_HAVE_X86 && !defined(_MSC_VER)
 #define ZPSE_TARGET_SSE2 __attribute__((target("sse2")))
-#define ZPSE_TARGET_SSSE3 __attribute__((target("ssse3")))
 #define ZPSE_TARGET_AVX2 __attribute__((target("avx2")))
 #else
 #define ZPSE_TARGET_SSE2
-#define ZPSE_TARGET_SSSE3
 #define ZPSE_TARGET_AVX2
 #endif
-
-/* A nibble table replaces the eight-step bit loop: two lookups and an add,
- * with no data-dependent branch. Pure C11 so the portable/SCALAR builds get
- * the same answer as the SIMD paths. */
-static unsigned zpse_popcount8(uint8_t v)
-{
-    static const uint8_t bits[16] = {
-        0u, 1u, 1u, 2u, 1u, 2u, 2u, 3u,
-        1u, 2u, 2u, 3u, 2u, 3u, 3u, 4u
-    };
-
-    return (unsigned)bits[v & 0x0Fu] + (unsigned)bits[v >> 4u];
-}
 
 #if ZPSE_HAVE_X86 && !defined(_MSC_VER) && !defined(ZPSE_FORCE_SCALAR)
 static unsigned long long zpse_xgetbv_gcc(void)
@@ -361,114 +346,4 @@ void zpse_predict_lane_delta_64B(uint8_t *pred_out, const uint8_t last[8],
     }
 #endif
     zpse_lane_delta_scalar(pred_out, last, prev);
-}
-
-/* ---- Monolithic reconstruct: RAW_BITMAP + EXCLUSION_U8 ----
- * Scalar bit-exact reference. Bit p (LSB-first) set =>
- * exception: consume next residual r, x = (r < pred) ? r : r + 1;
- * else x = pred. AVX-512 (vpexpandb) path is intentionally omitted;
- * scalar is used on all arches (allowed: SIMD paths are optional). */
-
-int zpse_reconstruct_bitmap_excl_u8(uint8_t *dst, const uint8_t *pred,
-                                    const uint8_t *bitmap, uint16_t nt,
-                                    const uint8_t *residuals, uint16_t res_len)
-{
-    unsigned consumed = 0;
-    unsigned p;
-    if (dst == 0 || pred == 0) {
-        return ZPSE_BAD_ARG;
-    }
-    if (nt < 1u || nt > 256u) {
-        return ZPSE_BAD_TILE_SIZE; /* Nt normative range 1..256 (Sec. 6.2) */
-    }
-    if (nt > 0u && bitmap == 0) {
-        return ZPSE_BAD_ARG;
-    }
-    for (p = 0; p < (unsigned)nt; p++) {
-        unsigned bit = (unsigned)((bitmap[p >> 3] >> (p & 7u)) & 1u);
-        if (bit) {
-            unsigned r;
-            unsigned ph;
-            if (residuals == 0) {
-                return ZPSE_BAD_ARG;
-            }
-            if (consumed >= (unsigned)res_len) {
-                return ZPSE_TRUNCATED;
-            }
-            r = (unsigned)residuals[consumed];
-            consumed++;
-            /* EXCLUSION_U8 residuals are in [0,254]; 255 is forbidden
-             * outside RAW_ACTUAL_BYTES. */
-            if (r > 254u) {
-                return ZPSE_BAD_RESIDUAL;
-            }
-            ph = (unsigned)pred[p];
-            dst[p] = (uint8_t)((r < ph) ? r : (r + 1u));
-        } else {
-            dst[p] = pred[p];
-        }
-    }
-    return (int)consumed;
-}
-
-/* ---- AVX2 8-B compaction helper ---- */
-
-static int zpse_compact8_scalar(uint8_t *dst, const uint8_t data[8],
-                                uint8_t mask8)
-{
-    int n = 0;
-    unsigned i;
-    for (i = 0; i < 8; i++) {
-        if ((mask8 >> i) & 1u) {
-            dst[n] = data[i];
-            n++;
-        }
-    }
-    return n;
-}
-
-#if ZPSE_HAVE_X86
-/* pshufb LUT path: 8-B entry at lut + mask*8; 0x80 entries zero the
- * corresponding output byte, so the first popcount(mask) bytes are the
- * compacted data and the padding behind them is zero. */
-static ZPSE_TARGET_SSSE3 int zpse_compact8_pshufb(
-    uint8_t *dst, const uint8_t data[8], uint8_t mask8, const uint8_t *lut_2k)
-{
-    __m128i d;
-    __m128i sh;
-    __m128i r;
-    int n;
-
-    n = (int)zpse_popcount8(mask8);
-    /* _mm_storel_epi64 below always writes a full 8 bytes. That is only safe
-     * when all 8 output bytes are valid (n == 8): callers pack groups tightly
-     * and the final group may land in an exactly-sized buffer, so a partial
-     * group must not write past its logical end. For n < 8 use the scalar
-     * loop, which writes exactly n bytes. */
-    if (n < 8) {
-        return zpse_compact8_scalar(dst, data, mask8);
-    }
-    d = _mm_loadl_epi64((const __m128i *)(const void *)data);
-    sh = _mm_loadl_epi64(
-        (const __m128i *)(const void *)(lut_2k + (size_t)mask8 * 8u));
-    r = _mm_shuffle_epi8(d, sh);
-    _mm_storel_epi64((__m128i *)(void *)dst, r);
-    return n;
-}
-#endif
-
-int zpse_compact8(uint8_t *dst, const uint8_t data[8], uint8_t mask8,
-                  const uint8_t *lut_2k)
-{
-    if (dst == 0 || data == 0) {
-        return ZPSE_BAD_ARG;
-    }
-#if ZPSE_HAVE_X86
-    if (lut_2k != 0 && (zpse_cpu_caps() & (uint32_t)ZPSE_CPU_SSSE3)) {
-        return zpse_compact8_pshufb(dst, data, mask8, lut_2k);
-    }
-#else
-    (void)lut_2k;
-#endif
-    return zpse_compact8_scalar(dst, data, mask8);
 }

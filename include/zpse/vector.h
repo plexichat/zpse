@@ -69,15 +69,4 @@ void zpse_inv_transpose8_64B(uint8_t *dst, const uint8_t *segs[8],
 void zpse_predict_lane_delta_64B(uint8_t *pred_out, const uint8_t last[8],
                                  const uint8_t prev[8]);
 
-/* Monolithic tile reconstruct: RAW_BITMAP + EXCLUSION_U8 fast path.
- * Returns residual bytes consumed, or negative status. */
-int zpse_reconstruct_bitmap_excl_u8(uint8_t *dst, const uint8_t *pred,
-                                    const uint8_t *bitmap, uint16_t nt,
-                                    const uint8_t *residuals,
-                                    uint16_t res_len);
-
-/* AVX2 8-B compaction helper (pshufb LUT lives in arena shuf region). */
-int zpse_compact8(uint8_t *dst, const uint8_t data[8], uint8_t mask8,
-                  const uint8_t *lut_2k);
-
 #endif /* ZPSE_VECTOR_H */

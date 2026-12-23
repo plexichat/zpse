@@ -36,12 +36,6 @@ static inline uint8_t zpse_exclusion_forward(uint8_t x, uint8_t p_hat) {
 static inline uint8_t zpse_exclusion_inverse(uint8_t r, uint8_t p_hat) {
     return (r < p_hat) ? r : (uint8_t)(r + 1u);
 }
-static inline int zpse_signed_delta_encode(uint8_t x, uint8_t p_hat, int *d_out) {
-    int t = ((int)x - (int)p_hat + 128) & 0xFF;
-    int d = t - 128;
-    *d_out = d;
-    return (d == 0) ? -1 : 0;
-}
 
 /* Chunk size G per M (Sec. 9.2 table). Returns 0 for illegal M. */
 uint8_t zpse_base_m_group(uint8_t m);
@@ -83,10 +77,5 @@ int zpse_residual_encode_hint(uint8_t mode, const uint8_t *exc_in,
                               uint8_t *payload_out, uint16_t payload_cap,
                               uint16_t nu_hint, const uint32_t *seen_hint);
 
-/* Payload-length predictors (encoder sizing). Exact for modes 0-3;
- * mode 4 reports the 8-bit worst case 1+K (exact submode needs
- * actual+pred, unavailable to this signature). */
-int zpse_residual_payload_len(uint8_t mode, uint16_t k,
-                              const uint8_t *exc_in, uint16_t *len_out);
 
 #endif /* ZPSE_RESIDUAL_H */

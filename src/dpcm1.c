@@ -106,17 +106,6 @@ static int dpcm1_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
     return (fit * 10u >= sample * 9u && sumabs >= 18u * sample);
 }
 
-/* Worst case (no prefix, every delta escaped) as a public bound. */
-uint32_t zpse_dpcm1_bound(uint32_t n)
-{
-    uint64_t ns, b;
-
-    if (n < 2u || (n & 1u) != 0u) return 0u;
-    ns = (uint64_t)n / 2u;
-    b = (uint64_t)ZPSE_DPCM1_HEADER_SIZE + (ns - 1u) + 6u * (ns - 1u);
-    return b > UINT32_MAX ? 0u : (uint32_t)b;
-}
-
 int zpse_dpcm1_encode(const uint8_t *in, uint32_t n,
                        uint8_t *out, uint32_t out_cap, uint32_t *out_len)
 {

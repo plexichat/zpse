@@ -58,11 +58,6 @@ extern "C" {
  * (mod 2^16) and applies the escape patches.
  */
 
-/* Conservative upper bound on the encoded length of an n-byte input (it
- * assumes no prefix). Returns 0 on overflow. The encoder itself checks the
- * exact need, which includes the discovered prefix, before any store. */
-uint32_t zpse_dpcm1_bound(uint32_t n);
-
 int zpse_dpcm1_encode(const uint8_t *in, uint32_t n,
                        uint8_t *out, uint32_t out_cap, uint32_t *out_len);
 
