@@ -2472,13 +2472,11 @@ int zpse_tile_classify_lean(ZpseLaneState *lanes, const uint8_t *actual,
 static ZPSE_TILE_AVX2 int tile_fill_at_pred_avx2(uint8_t predictor_id,
                                                  int fam, const uint8_t *actual,
                                                  uint16_t nt, uint32_t s,
-                                                 uint8_t c,
                                                  uint8_t initial_literal,
                                                  uint32_t seg_pos,
                                                  ZpseTileClass *cl)
 {
     uint8_t stg[ZPSE_TILE_STG_LEN];
-    const __m256i cvec = _mm256_set1_epi8((char)c);
     const uint8_t *tile_bytes;
     uint16_t j = 0;
     uint32_t p = 0u;
@@ -2510,9 +2508,7 @@ static ZPSE_TILE_AVX2 int tile_fill_at_pred_avx2(uint8_t predictor_id,
             p += 32u;
             continue;
         }
-        if (fam == TILE_FAM_CONST) {
-            pv = cvec;
-        } else if (fam == TILE_FAM_STRIDE) {
+        if (fam == TILE_FAM_STRIDE) {
             pv = _mm256_loadu_si256(
                 (const __m256i *)(const void *)(tile_bytes + p - s));
         } else {
@@ -2555,7 +2551,6 @@ int zpse_tile_fill_at_pred_reset(uint8_t predictor_id, const uint8_t *actual,
 {
     int fam;
     uint32_t s = 0u;
-    uint8_t c = 0u;
     uint16_t j = 0;
 
     if (actual == 0 || cl == 0)
@@ -2579,14 +2574,14 @@ int zpse_tile_fill_at_pred_reset(uint8_t predictor_id, const uint8_t *actual,
      * the 304-byte stage and the vector/scalar prediction walk -- a memset
      * of k bytes is the whole job, byte-identically. */
     if (fam == TILE_FAM_CONST) {
-        memset(cl->at_pred, c, cl->k);
+        memset(cl->at_pred, 0, cl->k);
         return ZPSE_OK;
     }
 
 #if ZPSE_TILE_HAVE_AVX2
     if (nt >= 32u && tile_fam_is_vectorisable(fam) &&
         (ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u) {
-        return tile_fill_at_pred_avx2(predictor_id, fam, actual, nt, s, c,
+        return tile_fill_at_pred_avx2(predictor_id, fam, actual, nt, s,
                                       initial_literal, seg_pos, cl);
     }
 #endif
