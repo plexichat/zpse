@@ -213,7 +213,6 @@ static ZPSE_TILE_AVX2 int zpse_ascii_scan_avx2(const uint8_t *p, uint32_t n)
 
 int zpse_ascii_scan(const uint8_t *p, uint32_t n)
 {
-    uint64_t acc = 0u;
     uint32_t i = 0u;
 
     if (p == 0) {
@@ -237,7 +236,7 @@ int zpse_ascii_scan(const uint8_t *p, uint32_t n)
      * first group decides it). A block that really is ASCII still walks
      * every byte, which is where the four chains pay. */
     for (; i + 32u <= n; i += 32u) {
-        uint64_t w0, w1, w2, w3;
+        uint64_t w0, w1, w2, w3, acc;
 
         memcpy(&w0, p + i, sizeof w0);
         memcpy(&w1, p + i + 8u, sizeof w1);
@@ -1034,15 +1033,13 @@ int zpse_tile_validate(const struct ZpseTileHeader *th, uint16_t nt_expected,
  * pointer the compiler may not assume is disjoint from the tile bytes --
  * with the store gone it can keep `actual[]`/`stg[]` values in registers
  * across exceptions instead of reloading them after every store. */
-#define TILE_TAKE_EXC_MASKED(p_, xhat_, x_)                             \
+#define TILE_TAKE_EXC_MASKED(xhat_, x_)                                 \
     do {                                                                \
-        uint16_t _pp = (uint16_t)(p_);                                  \
         uint8_t _xh = (uint8_t)(xhat_);                                 \
         uint8_t _x = (uint8_t)(x_);                                     \
         uint8_t _r = zpse_exclusion_forward(_x, _xh);                   \
         uint8_t _db = (uint8_t)((((unsigned)_x - (unsigned)_xh + 128u)  \
                                  & 0xFFu));                             \
-        (void)_pp;                                                      \
         if (want_at_pred)                                               \
             cl->at_pred[k] = _xh;                                       \
         cl->res_at_exc[k] = _r;                                         \
@@ -1604,9 +1601,6 @@ static ZPSE_TILE_AVX2P uint16_t tile_dense_bk_avx2(
     const __m256i all = _mm256_set1_epi8((char)-1);
     const __m256i b128 = _mm256_set1_epi8((char)0x80);
     const __m256i cvec = _mm256_set1_epi8((char)c);
-    const __m256i idx = _mm256_setr_epi8(
-        0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,
-        16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31);
     __m256i rmaxv = _mm256_setzero_si256();
     __m256i dmaxv = _mm256_setzero_si256();
     /* The smallest signed-delta byte is accumulated as the largest
@@ -1622,7 +1616,7 @@ static ZPSE_TILE_AVX2P uint16_t tile_dense_bk_avx2(
     for (ch = 0; ch * 32u < (unsigned)nt; ch++) {
         unsigned p = ch * 32u;
         __m256i v = _mm256_loadu_si256((const __m256i *)(const void *)(tile + p));
-        __m256i pv, eq, ex, lt, r, db;
+        __m256i pv, ex, lt, r, db;
         uint32_t m = words[ch];
         unsigned h;
 
@@ -1642,7 +1636,6 @@ static ZPSE_TILE_AVX2P uint16_t tile_dense_bk_avx2(
             else
                 pv = _mm256_avg_epu8(h8, h16);
         }
-        (void)eq; (void)idx;
         lt = _mm256_cmpeq_epi8(_mm256_min_epu8(v, pv), v);
         r = _mm256_add_epi8(v, _mm256_xor_si256(lt, all));
         db = _mm256_add_epi8(_mm256_sub_epi8(v, pv), b128);
@@ -1882,7 +1875,6 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                                               uint16_t nt,
                                               uint8_t predictor_id, int fam,
                                               uint8_t initial_literal,
-                                              const uint8_t *seg_base,
                                               uint32_t seg_pos,
                                               ZpseTileClass *cl,
                                               const uint8_t ent_last[8],
@@ -1924,8 +1916,6 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
            * of the tiles of a dense plane are classified. */
           (fam == TILE_FAM_STRIDE && seg_pos >= 16u)));
     const uint8_t *tile_bytes;
-
-    (void)seg_base;
 
     if (fam == TILE_FAM_STRIDE) {
         s = tile_stride_of(predictor_id);
@@ -2063,7 +2053,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 while (w != 0u) {
                     uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
 
-                    TILE_TAKE_EXC_MASKED(pos, c, tile_bytes[pos]);
+                    TILE_TAKE_EXC_MASKED(c, tile_bytes[pos]);
                     w &= w - 1u;
                 }
             }
@@ -2082,8 +2072,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                      * signed offset keeps a position below the stride
                      * reading before the tile, which is the staged head or
                      * real plane bytes. */
-                    TILE_TAKE_EXC_MASKED(pos,
-                                         tile_bytes[(ptrdiff_t)pos -
+                    TILE_TAKE_EXC_MASKED(tile_bytes[(ptrdiff_t)pos -
                                                     (ptrdiff_t)s],
                                          tile_bytes[pos]);
                     w &= w - 1u;
@@ -2099,7 +2088,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 while (w != 0u) {
                     uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
 
-                    TILE_TAKE_EXC_MASKED(pos, stg[8u + (uint32_t)pos],
+                    TILE_TAKE_EXC_MASKED(stg[8u + (uint32_t)pos],
                                          stg[16u + (uint32_t)pos]);
                     w &= w - 1u;
                 }
@@ -2116,10 +2105,10 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                     uint8_t h8 = stg[8u + (uint32_t)pos];
                     uint8_t h16 = stg[pos];
 
-                    TILE_TAKE_EXC_MASKED(pos,
-                                         (uint8_t)((2u * (unsigned)h8 -
-                                                   (unsigned)h16) & 0xFFu),
-                                         stg[16u + (uint32_t)pos]);
+                    TILE_TAKE_EXC_MASKED(
+                        (uint8_t)((2u * (unsigned)h8 -
+                                   (unsigned)h16) & 0xFFu),
+                        stg[16u + (uint32_t)pos]);
                     w &= w - 1u;
                 }
             }
@@ -2135,10 +2124,9 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                     uint8_t h8 = stg[8u + (uint32_t)pos];
                     uint8_t h16 = stg[pos];
 
-                    TILE_TAKE_EXC_MASKED(pos,
-                                         (uint8_t)(((unsigned)h8 + (unsigned)h16 +
-                                                    1u) >> 1),
-                                         stg[16u + (uint32_t)pos]);
+                    TILE_TAKE_EXC_MASKED(
+                        (uint8_t)(((unsigned)h8 + (unsigned)h16 + 1u) >> 1),
+                        stg[16u + (uint32_t)pos]);
                     w &= w - 1u;
                 }
             }
@@ -2244,7 +2232,7 @@ static int tile_classify(ZpseLaneState *lanes, const uint8_t *actual,
 
         tile_capture_hist(lanes, vl, vs);
         tile_classify_avx2(lanes, actual, nt, predictor_id, fam,
-                           initial_literal, seg_base, seg_pos, cl, vl, vs,
+                           initial_literal, seg_pos, cl, vl, vs,
                            want_at_pred);
         return ZPSE_OK;
     }
@@ -2966,8 +2954,6 @@ ZPSE_HOT int zpse_tile_pack(uint8_t predictor_id, const ZpseTileClass *cl,
         res_mode == (uint8_t)ZPSE_R_EXCLUSION_U8) {
         uint32_t total = (uint32_t)ZPSE_TILE_HEADER_SIZE;
 
-        if (total > record_cap)
-            return ZPSE_OUTPUT_OVERFLOW;
         if (zpse_mask_count_bits(words, nt) != 0)
             return ZPSE_BAD_MASK;
         record_out[0] = zpse_tile_flags_make(mask_mode, res_mode,

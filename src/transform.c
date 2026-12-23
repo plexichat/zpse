@@ -2868,7 +2868,6 @@ static int zpse_transform_inverse_impl(const ZpseTransformMeta *meta,
 {
     uint8_t w = 0;
     uint8_t s;
-    uint32_t i;
     int rc;
     int delta;
     int xorr;
@@ -2940,7 +2939,6 @@ static int zpse_transform_inverse_impl(const ZpseTransformMeta *meta,
      * single-segment transforms. Segment s owns exactly the output
      * positions s, s+w, s+2w, ... in ascending order, and the delta/xor
      * chains are segment-local, so this is bit-identical to the i loop. */
-    (void)i;
     if (!delta && !xorr) {
         if (w == 1u) {
             memcpy(out, segs[0], (size_t)n);

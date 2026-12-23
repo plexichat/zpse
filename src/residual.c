@@ -2468,7 +2468,6 @@ int zpse_residual_decode(uint8_t mode, const uint8_t *payload,
                          const uint8_t *pred_at_exc,
                          uint8_t *exc_out, uint8_t *actual_out)
 {
-    (void)pred_at_exc;
     if (mode > 4u) {
         return ZPSE_BAD_RESIDUAL;
     }

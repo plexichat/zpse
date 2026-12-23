@@ -686,7 +686,6 @@ int zpse_mask_decode(uint8_t mask_mode, const uint8_t *payload,
         return ZPSE_OK;
     case ZPSE_M_RAW_BITMAP: {
         uint16_t need;
-        unsigned byte_i;
 
         if (k < 1 || k > (uint16_t)(nt - 1u))
             return ZPSE_BAD_MASK;
@@ -722,8 +721,9 @@ int zpse_mask_decode(uint8_t mask_mode, const uint8_t *payload,
 #else
         memcpy(words, payload, (size_t)need);
 #endif
-        (void)byte_i;
 #else
+        unsigned byte_i;
+
         for (byte_i = 0; byte_i + 4u <= (unsigned)need; byte_i += 4u) {
             words[byte_i >> 2] =
                 (uint32_t)payload[byte_i] |
@@ -869,7 +869,6 @@ int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
     }
     case ZPSE_M_RAW_BITMAP: {
         uint16_t need;
-        unsigned byte_i;
 
         if (k < 1 || k > (uint16_t)(nt - 1u))
             return ZPSE_BAD_MASK;
@@ -885,8 +884,9 @@ int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
 #if defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) && \
     __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
         memcpy(payload_out, words, (size_t)need);
-        (void)byte_i;
 #else
+        unsigned byte_i;
+
         for (byte_i = 0; byte_i < (unsigned)need; byte_i++) {
             payload_out[byte_i] =
                 (uint8_t)(words[byte_i >> 2] >> ((byte_i & 3u) * 8u));

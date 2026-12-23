@@ -1250,7 +1250,6 @@ _Static_assert(ZPSE_PS_STG_LEN >= 16u + 256u + 32u,
  * for p < 8, so sharing LANE_PREVIOUS's blended operand there would be
  * wrong (they are distinct candidates and are counted separately). */
 static ZPSE_PS_AVX2 void seg_prescreen_avx2(const uint8_t *a, uint16_t nt,
-                                            const uint8_t *seg_base,
                                             uint32_t seg_pos, uint8_t init,
                                             int fast_tier, uint16_t ks[12])
 {
@@ -1277,7 +1276,6 @@ static ZPSE_PS_AVX2 void seg_prescreen_avx2(const uint8_t *a, uint16_t nt,
      * identity candidate, past the caller's own buffer). */
     const uint8_t *pb;
 
-    (void)seg_base;
     a0 = a1 = a2 = a3 = a4 = a5 = a6 = a7 = a8 = zero;
 
     if (seg_pos < 16u) {
@@ -1433,7 +1431,7 @@ static void seg_prescreen(const uint8_t *a, uint16_t nt,
      * 853 ns against 30 ns for every later tile, i.e. ~13 us per block
      * on the 16-segment transform trial. */
     if (have_avx2 && (seg_pos == 0u || seg_pos >= 16u)) {
-        seg_prescreen_avx2(a, nt, seg_base, seg_pos, init, fast_tier, ks);
+        seg_prescreen_avx2(a, nt, seg_pos, init, fast_tier, ks);
         return;
     }
 #else
