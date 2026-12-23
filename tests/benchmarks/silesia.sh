@@ -8,7 +8,7 @@
 # on and the synthetic corpus does not contain at all.
 #
 # Usage: bash tests/benchmarks/silesia.sh [level] [reps]
-#   level        1-9, default the CLI's own default (BALANCED)
+#   level        1-9, default the CLI's own default (6)
 #   reps         timed runs per file, default 2 (the CLI keeps the best)
 #   SILESIA_DIR  bench an already-extracted corpus instead of downloading
 #   KEEP=1       keep the download directory and print where it is

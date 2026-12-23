@@ -235,12 +235,10 @@
  * form, which levels 5-9 may also pick: it decodes at the speed of its
  * command loop rather than the tile reconstruction, which is why one decode
  * bill caps how many commands per output byte it will accept, the same at
- * every level. Levels 5-9 also share one LZ4 screen (see
- * ZPSE_LZ4_SCREEN_NUM in src/block.c); the per-level LZ margins and bills
- * once listed in the ladder are historical, from before the raw-LZ4 codec.
- * The bill is free on the encode side: it only filters streams the pass has
- * already produced, so it can never make a block pay for a pass. Down the
- * ladder only trials and tie_field vary.
+ * every level. Levels 5-9 also share one LZ4 screen and one decode bill (see
+ * src/block_internal.h). The bill is free on the encode side: it only
+ * filters streams the pass has already produced, so it can never make a
+ * block pay for a pass. Down the ladder only trials and tie_field vary.
  *
  *  1  ZPSE_ENC_SPEED_FASTEST  one trial per block: the probe's winner, on the
  *                              cheap prescreen that tries only the three
@@ -272,17 +270,16 @@
  *                              their price separated
  *  9  ZPSE_ENC_SPEED_MAX      the same LZ screen and decode bill as 5
  *
- * The ladder is a table in src/block.c (zpse_level): each level differs from
- * the one above it in at least one knob, and every knob moves in the
- * direction that can only add candidates to the choice, so a deeper level
- * cannot write a larger block than a shallower one (tests/suites/
- * test_levels.c pins that). The cheap rungs buy trials one at a time; levels
- * 5-9 all apply the same LZ4 screen and decode bill, not a notch looser per
- * rung. No level's LZ candidate can cost it size -- the form is kept only when
- * it is smaller than the best tile stream -- and the trade it makes is decode
- * speed: an LZ stream decodes at the speed of its command loop, so the one
- * global bill (see src/block.c) decides how much slower than the tile stream
- * it is allowed to be.
+ * The ladder is a table in src/block.c (zpse_level): each row sets the
+ * full-block trial cap and the guarded tie-field cut. The cheap rungs buy
+ * trials one at a time; levels 5-9 all apply the same LZ4 screen and decode
+ * bill, not a notch looser per rung. Adjacent rungs can tie, and no deeper
+ * level writes a larger block than a shallower one (tests/suites/
+ * test_levels.c pins that). No level's LZ candidate can cost it size -- the
+ * form is kept only when it is smaller than the best tile stream -- and the
+ * trade it makes is decode speed: an LZ stream decodes at the speed of its
+ * command loop, so the one global bill decides how much slower than the tile
+ * stream it is allowed to be.
  *
  * An unsupported level is rejected with ZPSE_BAD_ARG rather than rounded to
  * one of these. */
@@ -300,29 +297,11 @@
 #define ZPSE_ENC_SPEED_MAX      (UINT32_C(9) << ZPSE_ENC_SPEED_SHIFT)  /* level 9 */
 
 /* The level an options field with no level bits encodes at: the default is
- * level 6.
- *
- * Why 6 rather than BALANCED (5) or 7 is historical -- it was chosen for the
- * old, pre-LZ4 ladder. Back then level 6 was a superset of level 5's trade
- * rather than a step away from it: the screen margin went from 1.25x to
- * 1.1875x and the decode bill from 8 to 6 bytes per command, and neither could
- * refuse a block BALANCED would have taken -- a stream the finder offers can
- * only be kept when it is smaller, and a bill that accepts shorter runs only
- * admits more of them. Measured over Silesia (202 MiB of real data, one pinned
- * core, `tests/benchmarks/silesia.sh`): 113,246,135 packed bytes at level 5
- * against 106,140,388 at level 6, i.e. 6.3% smaller, for 6% of the encode rate
- * (315 against 296 MB/s on the prose pair).
- *
- * The two knobs were not equal in cost, which is what row 6 was built from:
- * raising the bill alone was free -- it only filtered streams the match-finder
- * pass had already produced, so it could not add a pass -- while the margin
- * cost one, because it offered the finder more blocks. The default took the
- * free knob and left the paid one to level 7; level 5 stayed as the cheapest
- * rung for a caller who wanted its exact trade.
- *
- * Those per-level margins and bills are historical now: levels 5-9 share one
- * LZ4 screen and one decode bill, and only trials and tie_field vary by level
- * (see ZPSE_LZ4_SCREEN_NUM in src/block.c). The default stays at 6. */
+ * level 6. Levels 5, 6 and 7 share the same trial cap and tie-field cut, so
+ * they write the same streams; levels 8 and 9 drop the tie-field cut, and
+ * level 9 also offers Huffman coding for a winning LZ payload. Levels 5-9
+ * share one LZ4 screen and one decode bill (see src/block_internal.h). The
+ * default stays at 6 for compatibility with existing callers. */
 #define ZPSE_ENC_SPEED_DEFAULT  (ZPSE_ENC_SPEED_L6 >> ZPSE_ENC_SPEED_SHIFT)
 
 /* Extract the level number (1-9) from the options field, normalising the

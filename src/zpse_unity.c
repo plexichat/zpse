@@ -23,6 +23,7 @@
 #include "tile.c"
 #include "segment.c"
 #include "block.c"
+#include "lzplan.c"
 #include "frame.c"
 #include "flat7.c"
 #include "parallel.c"

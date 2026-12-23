@@ -1,4 +1,4 @@
-/* Private to block.c. Greedy parser for standard raw LZ4. No new wire bits.
+/* Private to lzplan.c. Greedy parser for standard raw LZ4. No new wire bits.
  * Table offsets fit in 16 bits because the dispatcher caps n at 65536.
  * Zero slots refer to position zero, a valid match from position one on. */
 static inline uint8_t *tl_ext(uint8_t *p, uint32_t x)

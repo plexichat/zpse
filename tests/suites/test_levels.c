@@ -1,6 +1,6 @@
 /* The encoder's effort levels, as a contract.
  *
- * The nine levels (1 = FASTEST ... 9 = MAX, with the default at 5) trade
+ * The nine levels (1 = FASTEST ... 9 = MAX, with the default at 6) trade
  * size for time in one direction: the fastest
  * writes the biggest block and the deepest writes the smallest. That is
  * the promise the levels make, and nothing pins it -- a level that
@@ -45,8 +45,8 @@
 #include "zpse/zpse.h"
 #include "columnar_gen.h"
 
-static unsigned char E[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-static unsigned char D[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+_Alignas(64) static unsigned char E[ZPSE_ENC_ARENA_SIZE];
+_Alignas(64) static unsigned char D[ZPSE_DEC_ARENA_SIZE];
 
 static uint8_t in[65536];
 static uint8_t comp[140000];
@@ -77,10 +77,11 @@ static const char *const names[9] = {"fastest", "2", "faster", "4",
 
 /* The block sizes the ladder is pinned at. 64 KiB is the block the bench
  * uses and keeps the time-ordering check; 8 and 16 KiB are the sizes above a
- * page, where the length-measured lazy step is a heuristic and src/block.c
- * therefore runs the pass twice and keeps the smaller stream. The sizes are
- * what says a level cannot lose a byte to that arm: taking the other one would
- * show up as a level writing a larger block than the one above it. */
+ * page, where the length-measured lazy step is a heuristic and src/lzplan.c
+ * (through text_lz.h) therefore runs the pass twice and keeps the smaller
+ * stream. The sizes are what says a level cannot lose a byte to that arm:
+ * taking the other one would show up as a level writing a larger block than
+ * the one above it. */
 static const uint32_t blocks[3] = {8192u, 16384u, 65536u};
 
 static double now_ns(void)
