@@ -922,10 +922,7 @@ int zpse_block_decode(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,
 }
 
 /* Encode one transform trial into dst[0..cap). Returns ZPSE_OK with
- * *total_out set, or a negative status / skip code. *budget_hit is set
- * when the trial was stopped by the RAW-envelope budget below rather
- * than by a real error, because the caller has to count that case
- * exactly like a completed trial that failed to beat RAW.
+ * *total_out set, or a negative status / skip code.
  *
  * `have_best` / `best_total` carry the sweep's running winner: this trial
  * is only ever chosen on a STRICTLY smaller total, so once the bytes it
@@ -934,10 +931,7 @@ int zpse_block_decode(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,
  * whenever a previous trial completed, and stopping on it is exact -- a
  * trial's total only grows as its remaining segments are written, so
  * `at >= best_total` (or a segment that crosses it) is a proof, not an
- * estimate. The raw-envelope case keeps its own meaning: it is the only
- * one that sets `*budget_hit`, because it is the only one that means
- * "reached the size where RAW wins" for the caller's incompressible
- * heuristic. */
+ * estimate. */
 /* The nine predictors the segment encoder's prescreen ranks, spelled out
  * here for the sample below (the same list, and the same reason for
  * spelling it out, as seg_screen_pred in src/segment.c: appending to the
@@ -1016,7 +1010,7 @@ static int zpse_block_try_one(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                               const uint8_t *meta_bytes, uint16_t meta_len,
                               int is_last, uint32_t seq,
                               uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                              int *budget_hit, int have_best,
+                              int have_best,
                               uint32_t best_total, uint32_t flat_abort_min,
                               unsigned noise_points)
 {
@@ -1042,9 +1036,6 @@ static int zpse_block_try_one(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     int is_noise;
     int rc;
 
-    if (budget_hit != 0) {
-        *budget_hit = 0;
-    }
     /* The flat abort's coverage counter and the flag that ends its run span
      * this trial's segments, so they are reset here rather than inside
      * zpse_segment_encode. */
@@ -1167,10 +1158,6 @@ static int zpse_block_try_one(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                                        ? flat_abort_min
                                        : 0u);
         if (wlen < 0) {
-            if (wlen == ZPSE_OUTPUT_OVERFLOW && budget != 0u &&
-                budget_is_raw != 0 && budget_hit != 0) {
-                *budget_hit = 1;
-            }
             return wlen;
         }
         if (wlen < (int)ZPSE_SEGMENT_HEADER_SIZE) {
@@ -3115,11 +3102,9 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                              ? zpse_crc32c(in, n)
                              : 0u;
         uint32_t f_total = 0u;
-        uint32_t f_cmds = 0u;
         int lrc = zpse_block_try_lz2(e, in, n, f_crc, is_last, seq, out,
-                                     out_cap, &f_total, &f_cmds);
+                                     out_cap, &f_total);
 
-        (void)f_cmds;
         if (lrc == ZPSE_OK &&
             f_total < (uint32_t)ZPSE_BLOCK_HEADER_SIZE + n) {
             /* The stream ships; fill its count word before the page shrink
@@ -4312,7 +4297,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                     /* The finder writes e->best and a gated block never
                      * runs the sweep, so e->cand is free for its table. */
                     rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq,
-                                           e->best, lz_cap, &lz_total, 0);
+                                           e->best, lz_cap, &lz_total);
 #if defined(ZPSE_BLOCK_STATS)
                     zpse_block_lz_passes++;
                     zpse_block_lz_pass_cycles += blk_rdtsc() - t_cyc;
@@ -4484,14 +4469,13 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             uint64_t t_cyc = blk_rdtsc();
 
             lrc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                    blk_budget(n, ZPSE_E_SZ_CAND), &lz_total,
-                                    0);
+                                    blk_budget(n, ZPSE_E_SZ_CAND), &lz_total);
             zpse_block_lz_passes++;
             zpse_block_lz_pass_cycles += blk_rdtsc() - t_cyc;
         }
 #else
         lrc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                blk_budget(n, ZPSE_E_SZ_CAND), &lz_total, 0);
+                                blk_budget(n, ZPSE_E_SZ_CAND), &lz_total);
 #endif
 
         /* ...and only when the block is not one the tiles own outright.
@@ -4518,7 +4502,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     for (oi = 0; oi < ncand; oi++) {
         int i = oi;
         uint32_t t = 0;
-        int budget_hit = 0;
         const uint8_t *mb;
         /* Exact bound before the work: the smallest total this candidate's
          * (transform, segment count, metadata) shape can produce is a
@@ -4569,15 +4552,13 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 
             rc = zpse_block_try_one(e, in, n, in_crc, tids[i], scounts[i], mb,
                                     meta_lens[i], is_last, seq, tdst, tcap,
-                                    &t, &budget_hit, have_best, best_total,
-                                    flat_min, 16u);
+                                    &t, have_best, best_total, flat_min, 16u);
             zpse_block_trial_cycles += blk_rdtsc() - t_cycle;
         }
 #else
         rc = zpse_block_try_one(e, in, n, in_crc, tids[i], scounts[i], mb,
                                 meta_lens[i], is_last, seq, tdst, tcap, &t,
-                                &budget_hit, have_best, best_total, flat_min,
-                                16u);
+                                have_best, best_total, flat_min, 16u);
 #endif
 #if defined(ZPSE_TRACE_TRIALS)
         fprintf(stderr, "  trial oi=%d tid=%u rc=%d t=%u haven=%d bt=%u\n",
@@ -4592,7 +4573,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
              * sweep. The per-candidate floor test at the top of the loop
              * still skips a shape whose own bound cannot beat the winner
              * without spending the trial. */
-            (void)budget_hit;
 #if defined(ZPSE_BLOCK_STATS)
             if (!have_first_trial) {
                 /* The first trial failed, so there is no first-trial total to
@@ -4798,7 +4778,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                 }
             }
             rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                   lz_cap, &lz_total, 0);
+                                   lz_cap, &lz_total);
             /* Smaller is not enough: an LZ4 stream and a tile stream decode
              * at speeds that have nothing to do with their ratio, so the win
              * also has to be big enough to pay for the decode it gives up and
@@ -4968,10 +4948,9 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             goto lz_final_done;
         }
         uint32_t t2 = 0u;
-        uint32_t cmds2 = 0u;
 
         if (zpse_block_try_lz2(e, in, n, in_crc, is_last, seq, e->cand,
-                               blk_budget(n, ZPSE_E_SZ_CAND), &t2, &cmds2) ==
+                               blk_budget(n, ZPSE_E_SZ_CAND), &t2) ==
                 ZPSE_OK &&
             t2 < best_total &&
             (!direct_out || t2 <= out_cap)) {

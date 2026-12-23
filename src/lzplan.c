@@ -474,8 +474,7 @@ static uint32_t zpse_block_lz_encode(ZpseEncoder *e, const uint8_t *in,
 
 int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                        uint32_t in_crc, int is_last, uint32_t seq,
-                       uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                       uint32_t *cmds_out)
+                       uint8_t *dst, uint32_t cap, uint32_t *total_out)
 {
     ZpseBlockHeader h;
     uint8_t flags;
@@ -491,9 +490,6 @@ int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     payload = zpse_block_lz_encode(e, in, n, dst, cap);
     if (payload == 0u) {
         return ZPSE_OUTPUT_OVERFLOW;
-    }
-    if (cmds_out != 0) {
-        *cmds_out = zpse_load_u32le(dst + ZPSE_BLOCK_HEADER_SIZE + 4u);
     }
     total = (uint32_t)ZPSE_BLOCK_HEADER_SIZE + payload;
     flags = (uint8_t)(ZPSE_B_LZ | ZPSE_B_RESET |
@@ -511,8 +507,7 @@ int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 /* The match-finder candidate: the one canonical LZ4 form. */
 int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                       uint32_t in_crc, int is_last, uint32_t seq,
-                      uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                      uint32_t *cmds_out)
+                      uint8_t *dst, uint32_t cap, uint32_t *total_out)
 {
     ZpseBlockHeader h;
     uint8_t flags;
@@ -528,10 +523,6 @@ int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     payload = zpse_block_lz_encode(e, in, n, dst, cap);
     if (payload == 0u) {
         return ZPSE_OUTPUT_OVERFLOW;
-    }
-    /* The payload header carries the command count. */
-    if (cmds_out != 0) {
-        *cmds_out = zpse_load_u32le(dst + ZPSE_BLOCK_HEADER_SIZE + 4u);
     }
     total = (uint32_t)ZPSE_BLOCK_HEADER_SIZE + payload;
     flags = (uint8_t)(ZPSE_B_LZ | ZPSE_B_RESET |

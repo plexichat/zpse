@@ -71,11 +71,9 @@ int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
 void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total);
 int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                        uint32_t in_crc, int is_last, uint32_t seq,
-                       uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                       uint32_t *cmds_out);
+                       uint8_t *dst, uint32_t cap, uint32_t *total_out);
 int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                       uint32_t in_crc, int is_last, uint32_t seq,
-                      uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                      uint32_t *cmds_out);
+                      uint8_t *dst, uint32_t cap, uint32_t *total_out);
 
 #endif /* ZPSE_BLOCK_INTERNAL_H */

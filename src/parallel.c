@@ -2116,7 +2116,7 @@ static void zpse_encode_pool_worker(ZpseEncodePoolWorker *self)
                 rc = zpse_mt_stream_step(&p->job, &self->enc, self->index, g);
                 if (rc < 0) {
                     if (p->job.failed == 0) {
-                        p->job.failed = (rc < 0) ? rc : ZPSE_BAD_HEADER;
+                        p->job.failed = rc;
                     }
                     break;
                 }
