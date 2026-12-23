@@ -35,6 +35,23 @@ uint32_t zpse_cpu_caps(void);
  * honoured because the fallback is the function that implements it. */
 #if defined(_MSC_VER)
 #define ZPSE_CPU_CAPS_FAST() zpse_cpu_caps()
+#elif defined(__cplusplus)
+#include <atomic>
+
+static inline uint32_t zpse_cpu_caps_fast(void)
+{
+    static std::atomic<uint32_t> zpse_caps_cache(0xFFFFFFFFu);
+    uint32_t caps = zpse_caps_cache.load(std::memory_order_relaxed);
+
+    if (caps != 0xFFFFFFFFu) {
+        return caps;
+    }
+    caps = zpse_cpu_caps();
+    zpse_caps_cache.store(caps, std::memory_order_relaxed);
+    return caps;
+}
+
+#define ZPSE_CPU_CAPS_FAST() zpse_cpu_caps_fast()
 #else
 #include <stdatomic.h>
 
