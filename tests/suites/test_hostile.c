@@ -1487,7 +1487,7 @@ int main(void) {
     {
         uint32_t w[8] = {0,0,0,0,0,0,0,0};
         uint8_t badmap[2] = {0x01, 0xFE}; /* bit0 set (K=1) + pad garbage */
-        rc = zpse_mask_decode(1, badmap, 2, 9, 1, w, NULL);
+        rc = zpse_mask_decode(1, badmap, 2, 9, 1, w);
         CHECK(rc == ZPSE_BAD_MASK, "bitmap pad bits rejected");
     }
 

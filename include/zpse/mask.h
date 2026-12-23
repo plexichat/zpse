@@ -36,16 +36,16 @@ int zpse_mask_derive_k(uint8_t mask_mode, uint8_t exception_count,
 
 /* Decode a mask payload into dense words[8] (zeroed by caller).
  * payload_len MUST equal the tile's mask_payload_size; nt/K already
- * validated. comb_scratch is retained for API compatibility and is unused. */
+ * validated. */
 int zpse_mask_decode(uint8_t mask_mode, const uint8_t *payload,
                      uint16_t payload_len, uint16_t nt, uint16_t k,
-                     uint32_t words[8], uint8_t *comb_scratch);
+                     uint32_t words[8]);
 
 /* Encode helper used by the encoder: dense words -> payload. Returns
  * payload bytes written or negative status. */
 int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
                      uint16_t nt, uint16_t k, uint8_t *payload_out,
-                     uint16_t payload_cap, uint8_t *comb_scratch);
+                     uint16_t payload_cap);
 
 /* Bit helpers. */
 int zpse_mask_count_bits(const uint32_t words[8], uint16_t nt);

@@ -20,7 +20,6 @@ static int fails = 0;
     if (!(cond)) { printf("FAIL " __VA_ARGS__); printf("\n"); fails++; } \
 } while (0)
 
-static uint8_t comb[8192];
 
 int main(void) {
     /* CRC32-C. */
@@ -464,13 +463,13 @@ int main(void) {
                 continue;
             for (mode = 1; mode <= 4; mode++) {
                 int n = zpse_mask_encode((uint8_t)mode, w, nt, k, pay,
-                                         (uint16_t)sizeof pay, comb);
+                                         (uint16_t)sizeof pay);
 
                 if (n < 0)
                     continue;
                 memset(w2, 0, sizeof w2);
                 if (zpse_mask_decode((uint8_t)mode, pay, (uint16_t)n, nt, k,
-                                     w2, comb) != ZPSE_OK ||
+                                     w2) != ZPSE_OK ||
                     memcmp(w, w2, sizeof w) != 0) {
                     bad++;
                 }
@@ -587,12 +586,12 @@ int main(void) {
                     zpse_lane_reset(&le, data[0]);
                     wlen = zpse_tile_encode(&le, data, 256, (uint8_t)pid,
                                             mmodes[mm], (uint8_t)rm, data[0],
-                                            1, seg + 64, 0, rec, sizeof rec, comb);
+                                            1, seg + 64, 0, rec, sizeof rec);
                     if (wlen < 0) continue;
                     tried++;
                     zpse_lane_reset(&ld, data[0]);
                     got = zpse_tile_decode(&ld, rec, (uint32_t)wlen, data[0],
-                                           1, seg + 64, 0, dec, sizeof dec, comb);
+                                           1, seg + 64, 0, dec, sizeof dec);
                     if (got != 256 || memcmp(dec, data, 256) != 0) {
                         CHECK(0, "tile pid=%d rm=%d mm=%d mismatch", pid, rm, mmodes[mm]);
                     } else ok++;
@@ -611,12 +610,12 @@ int main(void) {
             zpse_lane_reset(&le, 0x41);
             wlen = zpse_tile_encode(&le, cdata, 256, ZPSE_P_STRIDE_1,
                                     ZPSE_M_ALL_HIT, 0, 0x41, 1,
-                                    seg + 64, 0, rec, sizeof rec, comb);
+                                    seg + 64, 0, rec, sizeof rec);
             CHECK(wlen > 0, "const tile encodes (STRIDE_1/mode0)");
             if (wlen > 0) {
                 zpse_lane_reset(&ld, 0x41);
                 got = zpse_tile_decode(&ld, rec, (uint32_t)wlen, 0x41, 1,
-                                       seg + 64, 0, dec, sizeof dec, comb);
+                                       seg + 64, 0, dec, sizeof dec);
                 CHECK(got == 256 && memcmp(dec, cdata, 256) == 0, "const tile roundtrip");
             }
         }

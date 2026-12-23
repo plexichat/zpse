@@ -304,7 +304,7 @@ static int small_case(const uint8_t *tile, uint16_t nt, uint8_t pid,
 
     zpse_tile_choose_modes(&cl, nt, &mm, &rm);
     n = zpse_tile_pack(pid, &cl, nt, tile_plane + off, mm, rm, 1, tile_rec,
-                       (uint32_t)sizeof tile_rec, NULL);
+                       (uint32_t)sizeof tile_rec);
     if (n < 8) {
         printf("FAIL tilesmall pack pid=%u nt=%u mask=%u res=%u n=%d\n",
                (unsigned)pid, (unsigned)nt, (unsigned)mm, (unsigned)rm, n);
@@ -317,7 +317,7 @@ static int small_case(const uint8_t *tile, uint16_t nt, uint8_t pid,
     zpse_lane_reset(&L2, lit);
     memset(tile_dec, 0xA5, sizeof tile_dec);
     rc = zpse_tile_decode(&L2, tile_rec, (uint32_t)n, lit, 1, tile_plane, off,
-                          tile_dec, nt, NULL);
+                          tile_dec, nt);
     if (rc != (int)nt || memcmp(tile_dec, tile_plane + off, (size_t)nt) != 0) {
         printf("FAIL tilesmall round pid=%u nt=%u mask=%u res=%u n=%d "
                "rc=%d\n", (unsigned)pid, (unsigned)nt, (unsigned)mm,
@@ -402,7 +402,7 @@ static int deep_case(const uint8_t *tile, uint16_t nt, uint8_t pid,
 
     zpse_tile_choose_modes(&cl, nt, &mm, &rm);
     n = zpse_tile_pack(pid, &cl, nt, tile_plane + off, mm, rm, 1, tile_rec,
-                       (uint32_t)sizeof tile_rec, NULL);
+                       (uint32_t)sizeof tile_rec);
     if (n < 8) {
         printf("FAIL tiledeep pack pid=%u nt=%u mask=%u res=%u n=%d\n",
                (unsigned)pid, (unsigned)nt, (unsigned)mm, (unsigned)rm, n);
@@ -415,7 +415,7 @@ static int deep_case(const uint8_t *tile, uint16_t nt, uint8_t pid,
         zpse_lane_reset(&L2, lit);
         memset(tile_dec, 0x5A, sizeof tile_dec);
         rc = zpse_tile_decode(&L2, tile_rec, (uint32_t)n, lit, 1, tile_plane,
-                              off, tile_dec, nt, NULL);
+                              off, tile_dec, nt);
         if (rc != (int)nt ||
             memcmp(tile_dec, tile_plane + off, (size_t)nt) != 0) {
             printf("FAIL tiledeep round pid=%u nt=%u mask=%u res=%u d=%d "
@@ -431,7 +431,7 @@ static int deep_case(const uint8_t *tile, uint16_t nt, uint8_t pid,
     zpse_lane_reset(&L2, lit);
     memset(tile_dec, 0xA5, sizeof tile_dec);
     rc0 = zpse_tile_decode(&L2, tile_rec, (uint32_t)n, lit, 0, tile_plane, off,
-                           tile_dec, nt, NULL);
+                           tile_dec, nt);
     if (rc0 > 0 && rc0 != (int)nt) {
         printf("FAIL tiledeep noreset pid=%u nt=%u rc=%d\n", (unsigned)pid,
                (unsigned)nt, rc0);
@@ -669,7 +669,7 @@ static int chain_case(int shape_a, int shape_b, uint8_t pid, uint8_t lit,
     }
     zpse_tile_choose_modes(&clA, 256u, &mmA, &rmA);
     nA = zpse_tile_pack(pid, &clA, 256u, tile_plane, mmA, rmA, 1, tile_rec,
-                        (uint32_t)sizeof tile_rec, NULL);
+                        (uint32_t)sizeof tile_rec);
     if (nA < 8) {
         printf("FAIL chainpack a pid=%u n=%d\n", (unsigned)pid, nA);
         fails++;
@@ -698,7 +698,7 @@ static int chain_case(int shape_a, int shape_b, uint8_t pid, uint8_t lit,
     }
     zpse_tile_choose_modes(&clB, 256u, &mmB, &rmB);
     nB = zpse_tile_pack(pid, &clB, 256u, tile_plane + 256u, mmB, rmB, 0,
-                        tile_rec2, (uint32_t)sizeof tile_rec2, NULL);
+                        tile_rec2, (uint32_t)sizeof tile_rec2);
     if (nB < 8) {
         printf("FAIL chainpack b pid=%u n=%d\n", (unsigned)pid, nB);
         fails++;
@@ -735,7 +735,7 @@ static int chain_case(int shape_a, int shape_b, uint8_t pid, uint8_t lit,
     zpse_lane_reset(&L2, lit);
     memset(tile_dec, 0xA5, sizeof tile_dec);
     rc = zpse_tile_decode(&L2, tile_rec, (uint32_t)nA, lit, 1, tile_plane, 0u,
-                          tile_dec, 256u, NULL);
+                          tile_dec, 256u);
     if (rc != 256 || memcmp(tile_dec, tile_plane, 256u) != 0) {
         printf("FAIL chainround a pid=%u n=%d rc=%d\n", (unsigned)pid, nA,
                rc);
@@ -744,7 +744,7 @@ static int chain_case(int shape_a, int shape_b, uint8_t pid, uint8_t lit,
     }
     memset(tile_dec, 0xA5, sizeof tile_dec);
     rc = zpse_tile_decode(&L2, tile_rec2, (uint32_t)nB, lit, 0, tile_plane,
-                          256u, tile_dec, 256u, NULL);
+                          256u, tile_dec, 256u);
     if (rc != 256 || memcmp(tile_dec, tile_plane + 256u, 256u) != 0) {
         printf("FAIL chainround b pid=%u n=%d rc=%d\n", (unsigned)pid, nB,
                rc);
@@ -970,8 +970,7 @@ int main(void)
                             n = zpse_tile_pack(live_pids[pid], &cl, 256u,
                                                tile_plane + off, mm, rm,
                                                (int)rst_i, tile_rec,
-                                               (uint32_t)sizeof tile_rec,
-                                               NULL);
+                                               (uint32_t)sizeof tile_rec);
                             if (n < 8) {
                                 printf("FAIL tilepack  pid=%u tile=%u "
                                        "mask=%u res=%u n=%d\n",
@@ -989,7 +988,7 @@ int main(void)
                                                   (uint32_t)n, lits[lit_i],
                                                   (int)rst_i, tile_plane,
                                                   (uint32_t)off, tile_dec,
-                                                  256u, NULL);
+                                                  256u);
                             if (rc != 256 ||
                                 memcmp(tile_dec, tile_plane + off,
                                        256u) != 0) {

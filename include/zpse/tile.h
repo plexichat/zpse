@@ -50,8 +50,7 @@ int zpse_tile_validate(const struct ZpseTileHeader *th, uint16_t nt_expected,
 int zpse_tile_decode(ZpseLaneState *lanes, const uint8_t *record,
                      uint32_t record_len, uint8_t initial_literal,
                      int tile_reset, const uint8_t *seg_base,
-                     uint32_t seg_pos, uint8_t *out, uint32_t out_cap,
-                     uint8_t *comb_scratch);
+                     uint32_t seg_pos, uint8_t *out, uint32_t out_cap);
 
 /* Encode one tile (encoder-side). Returns record bytes written
  * (excl. the u16 prefix) or negative status. */
@@ -60,7 +59,7 @@ int zpse_tile_encode(ZpseLaneState *lanes, const uint8_t *actual, uint16_t nt,
                      uint8_t res_mode, uint8_t initial_literal,
                      int tile_reset, const uint8_t *seg_base,
                      uint32_t seg_pos, uint8_t *record_out,
-                     uint32_t record_cap, uint8_t *comb_scratch);
+                     uint32_t record_cap);
 
 /* Classification result for one tile: which positions the predictor
  * misses, and what it predicted there. Produced once per (tile,
@@ -241,6 +240,6 @@ int zpse_tile_pack(uint8_t predictor_id, const ZpseTileClass *cl,
                    uint16_t nt, const uint8_t *actual,
                    uint8_t mask_mode, uint8_t res_mode,
                    int tile_reset, uint8_t *record_out,
-                   uint32_t record_cap, uint8_t *comb_scratch);
+                   uint32_t record_cap);
 
 #endif /* ZPSE_TILE_H */

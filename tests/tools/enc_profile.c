@@ -102,7 +102,6 @@ static uint8_t comp[200000];
 static uint8_t plane[65536];
 
 static uint8_t rec[2048];
-static uint8_t scratch[8192];
 
 /* Run-wide settings, set by -b and -m. */
 static uint32_t g_n = 65536;   /* block bytes */
@@ -448,8 +447,7 @@ static void profile_one(int idx, int reps)
             uint32_t off = (uint32_t)k * 256u;
             uint16_t tlen = (uint16_t)((g_n - off < 256u) ? g_n - off : 256u);
             (void)zpse_tile_encode(&lanes, in + off, tlen, 1, 1, 0,
-                                    in[off], 1, in, 0u, rec, sizeof rec,
-                                    scratch);
+                                    in[off], 1, in, 0u, rec, sizeof rec);
         }
         t1 = now_ns();
         if ((t1 - t0) / (double)ntiles < tile)

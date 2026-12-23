@@ -172,8 +172,7 @@ ZPSE_ALWAYS_INLINE void seg_fill_256(uint8_t *dst, uint8_t c)
  * accept gets the identical bytes and the identical status. */
 static int seg_tile_decode_const(ZpseLaneState *lanes, const uint8_t *rec,
                                  uint16_t rsz, uint8_t literal,
-                                 int tile_reset, uint8_t *out,
-                                 uint8_t *comb)
+                                 int tile_reset, uint8_t *out)
 {
     struct ZpseTileHeader th;
     uint16_t nt = 0;
@@ -332,8 +331,7 @@ static int seg_tile_decode_const(ZpseLaneState *lanes, const uint8_t *rec,
     }
 
     zpse_mask_clear(words);
-    rc = zpse_mask_decode(mask_mode, mp, th.mask_payload_size, nt, k, words,
-                          comb);
+    rc = zpse_mask_decode(mask_mode, mp, th.mask_payload_size, nt, k, words);
     if (rc != ZPSE_OK) {
         return rc;
     }
@@ -832,8 +830,7 @@ static int seg_decode_body(ZpseDecoder *d, ZpseLaneState *lanes,
          * exactly when the record is not a constant one. */
         if (nt_exp == (uint16_t)ZPSE_MAX_TILE_LEN) {
             int fc = seg_tile_decode_const(lanes, rec, rsz, literal,
-                                           tile_reset, decoded_out + produced,
-                                           d->comb);
+                                           tile_reset, decoded_out + produced);
 
             if (fc < 0) {
                 return fc;
@@ -852,7 +849,7 @@ static int seg_decode_body(ZpseDecoder *d, ZpseLaneState *lanes,
                                literal, tile_reset,
                                decoded_out, produced,
                                decoded_out + produced,
-                               decoded_cap - produced, d->comb);
+                               decoded_cap - produced);
         if (got < 0) {
             return got;
         }
@@ -3659,8 +3656,7 @@ int zpse_segment_encode(ZpseEncoder *e, ZpseLaneState *lanes,
 #if defined(ZPSE_TRIAL_STATS)
             zpse_stats_modes[((uint32_t)mm << 3) | (uint32_t)rr]++;
 #endif
-            n = zpse_tile_pack(pred, &cl, nt, actual, mm, rr, 1, wout,
-                               wcap, e->comb);
+            n = zpse_tile_pack(pred, &cl, nt, actual, mm, rr, 1, wout, wcap);
             if (n < 8) {
                 /* Defensive fallback: the always-legal minimal pair. */
                 mm = (cl.k == 0u) ? 0u
@@ -3668,7 +3664,7 @@ int zpse_segment_encode(ZpseEncoder *e, ZpseLaneState *lanes,
                      : ((uint32_t)cl.k <= (((uint32_t)nt + 7u) >> 3) ? 2u
                                                                      : 1u);
                 n = zpse_tile_pack(pred, &cl, nt, actual, mm, 0u, 1, wout,
-                                   wcap, e->comb);
+                                   wcap);
                 rr = 0u;
             }
             if (n < 8) {

@@ -2934,7 +2934,7 @@ ZPSE_HOT int zpse_tile_pack(uint8_t predictor_id, const ZpseTileClass *cl,
                    uint16_t nt, const uint8_t *actual,
                    uint8_t mask_mode, uint8_t res_mode,
                    int tile_reset, uint8_t *record_out,
-                   uint32_t record_cap, uint8_t *comb_scratch)
+                   uint32_t record_cap)
 {
     const uint32_t *words;
     uint16_t k;
@@ -3058,7 +3058,7 @@ ZPSE_HOT int zpse_tile_pack(uint8_t predictor_id, const ZpseTileClass *cl,
     if (off > record_cap)
         return ZPSE_OUTPUT_OVERFLOW;
     mrc = zpse_mask_encode(mask_mode, words, nt, k, record_out + off,
-                           tile_cap16(record_cap - off), comb_scratch);
+                           tile_cap16(record_cap - off));
     if (mrc < 0)
         return mrc;
     off += (uint32_t)mrc;
@@ -3092,7 +3092,7 @@ int zpse_tile_encode(ZpseLaneState *lanes, const uint8_t *actual, uint16_t nt,
                      uint8_t res_mode, uint8_t initial_literal,
                      int tile_reset, const uint8_t *seg_base,
                      uint32_t seg_pos, uint8_t *record_out,
-                     uint32_t record_cap, uint8_t *comb_scratch)
+                     uint32_t record_cap)
 {
     ZpseTileClass cl;
     int rc;
@@ -3107,7 +3107,7 @@ int zpse_tile_encode(ZpseLaneState *lanes, const uint8_t *actual, uint16_t nt,
     if (rc != ZPSE_OK)
         return rc;
     return zpse_tile_pack(predictor_id, &cl, nt, actual, mask_mode, res_mode,
-                          tile_reset, record_out, record_cap, comb_scratch);
+                          tile_reset, record_out, record_cap);
 }
 
 /* ------------------------------------------------------------------ *
@@ -4802,7 +4802,6 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
                             uint8_t initial_literal, int tile_reset,
                             const uint8_t *seg_base, uint32_t seg_pos,
                             uint8_t *out, uint32_t out_cap,
-                            uint8_t *comb_scratch,
                             uint32_t words[8], uint8_t *resid, int8_t *deltas)
 {
     uint8_t mask_mode;
@@ -4993,7 +4992,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
     } else {
         zpse_mask_clear(words);
         rc = zpse_mask_decode(mask_mode, mask_ptr, th.mask_payload_size,
-                              nt, k, words, comb_scratch);
+                              nt, k, words);
     }
     if (rc != ZPSE_OK)
         return rc;
@@ -5301,8 +5300,7 @@ static int tile_decode_body(ZpseLaneState *lanes, const uint8_t *record,
                             struct ZpseTileHeader th, uint16_t nt, uint16_t k,
                             uint8_t initial_literal, int tile_reset,
                             const uint8_t *seg_base, uint32_t seg_pos,
-                            uint8_t *out, uint32_t out_cap,
-                            uint8_t *comb_scratch)
+                            uint8_t *out, uint32_t out_cap)
 {
     uint32_t words[8];
     uint8_t resid[256];
@@ -5310,14 +5308,13 @@ static int tile_decode_body(ZpseLaneState *lanes, const uint8_t *record,
 
     return tile_decode_core(lanes, record, th, nt, k, initial_literal,
                             tile_reset, seg_base, seg_pos, out, out_cap,
-                            comb_scratch, words, resid, deltas);
+                            words, resid, deltas);
 }
 
 int zpse_tile_decode(ZpseLaneState *lanes, const uint8_t *record,
                      uint32_t record_len, uint8_t initial_literal,
                      int tile_reset, const uint8_t *seg_base,
-                     uint32_t seg_pos, uint8_t *out, uint32_t out_cap,
-                     uint8_t *comb_scratch)
+                     uint32_t seg_pos, uint8_t *out, uint32_t out_cap)
 {
     struct ZpseTileHeader th;
     uint16_t nt = 0;
@@ -5339,7 +5336,6 @@ int zpse_tile_decode(ZpseLaneState *lanes, const uint8_t *record,
     if ((uint32_t)nt > out_cap)
         return ZPSE_OUTPUT_OVERFLOW;
     return tile_decode_body(lanes, record, th, nt, k, initial_literal,
-                            tile_reset, seg_base, seg_pos, out, out_cap,
-                            comb_scratch);
+                            tile_reset, seg_base, seg_pos, out, out_cap);
 }
 

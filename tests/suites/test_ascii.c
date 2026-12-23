@@ -38,7 +38,6 @@ static uint8_t frcomp[220000];
 static uint8_t frout[200000];
 static uint8_t rec[4096];
 static uint8_t back[512];
-static uint8_t comb[8192];
 
 static long checks;
 static long failures;
@@ -169,7 +168,7 @@ static void test_lengths(void)
 
         lane_init(&lanes, 'x');
         got = zpse_tile_decode(&lanes, rec, (uint32_t)n, 'x', 1, in, 0, back,
-                                sizeof back, comb);
+                                sizeof back);
         CHECK(got == (int)nt, "decode length");
         CHECK(memcmp(back, in, nt) == 0, "decode bytes");
         /* The lane history a stateless-family tile of the same bytes
@@ -201,7 +200,7 @@ static void test_rejects(void)
         /* Truncated record. */
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, rec, (uint32_t)n - 1u, 0, 1, in, 0,
-                               back, sizeof back, comb) < 0,
+                               back, sizeof back) < 0,
               "truncated record refused");
     }
     {
@@ -212,7 +211,7 @@ static void test_rejects(void)
         bad[5] = 1u;
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, bad, (uint32_t)n, 0, 1, in, 0, back,
-                               sizeof back, comb) < 0,
+                               sizeof back) < 0,
               "nonzero mask payload refused");
     }
     {
@@ -223,7 +222,7 @@ static void test_rejects(void)
         bad[6] = (uint8_t)(bad[6] - 1u);
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, bad, (uint32_t)n, 0, 1, in, 0, back,
-                               sizeof back, comb) < 0,
+                               sizeof back) < 0,
               "short payload refused");
     }
     {
@@ -234,7 +233,7 @@ static void test_rejects(void)
         bad[3] = 1u;
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, bad, (uint32_t)n, 0, 1, in, 0, back,
-                               sizeof back, comb) < 0,
+                               sizeof back) < 0,
               "exception count refused");
     }
     {
@@ -246,7 +245,7 @@ static void test_rejects(void)
         bad[1] = (uint8_t)ZPSE_P_LANE_PREVIOUS;
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, bad, (uint32_t)n, 0, 1, in, 0, back,
-                               sizeof back, comb) < 0,
+                               sizeof back) < 0,
               "wrong predictor refused");
     }
     {
@@ -257,7 +256,7 @@ static void test_rejects(void)
         bad[0] = zpse_tile_flags_make(7u, 1u, 1);
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, bad, (uint32_t)n, 0, 1, in, 0, back,
-                               sizeof back, comb) < 0,
+                               sizeof back) < 0,
               "wrong residual mode refused");
     }
     {
@@ -268,14 +267,14 @@ static void test_rejects(void)
         bad[0] |= ZPSE_TILE_FLAG_RESERVED_BIT;
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, bad, (uint32_t)n, 0, 1, in, 0, back,
-                               sizeof back, comb) < 0,
+                               sizeof back) < 0,
               "reserved bit refused");
     }
     {
         /* An output buffer that cannot hold the tile. */
         lane_init(&lanes, 0);
         CHECK(zpse_tile_decode(&lanes, rec, (uint32_t)n, 0, 1, in, 0, back,
-                               255u, comb) < 0,
+                               255u) < 0,
               "short output refused");
     }
 }

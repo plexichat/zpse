@@ -40,7 +40,6 @@ static uint8_t plane[1024 + 64];
 static uint8_t tile[256];
 static uint8_t trec[64];
 static uint8_t tout[256];
-static uint8_t tcomb[8192];
 
 
 static ZpseTileClass ref_cl;
@@ -145,7 +144,6 @@ static void hostile_tile_records(uint32_t *checks_out, uint32_t *fails_out)
     for (i = 0; i < 256u; i++) {
         tile[i] = (i % 32u == 0u) ? (uint8_t)(i + 1u) : 0u;
     }
-    memset(tcomb, 0, sizeof tcomb);
     /* 8-byte header: flags (mask mode 1, residual 0), CONST_ZERO, nt-1=255,
      * K=8, mask_len=32 (256/8), residual_len=8 (one unit per exception). */
     memset(trec, 0, sizeof trec);
@@ -164,7 +162,7 @@ static void hostile_tile_records(uint32_t *checks_out, uint32_t *fails_out)
     memset(&lanes, 0, sizeof lanes);
     memset(tout, 0xA5, sizeof tout);
     rc = zpse_tile_decode(&lanes, trec, (uint32_t)n, 0u, 1, tile, 0u,
-                          tout, (uint32_t)sizeof tout, tcomb);
+                          tout, (uint32_t)sizeof tout);
     if (rc != 256 || memcmp(tout, tile, 256u) != 0) {
         printf("FAIL hostile tile: base record rc=%d\n", rc);
         (*fails_out)++;
@@ -174,7 +172,7 @@ static void hostile_tile_records(uint32_t *checks_out, uint32_t *fails_out)
     /* Mask mode 5: the enumerative form was removed, so derive_k refuses. */
     trec[0] = 5u;
     rc = zpse_tile_decode(&lanes, trec, (uint32_t)n, 0u, 1, tile, 0u,
-                          tout, (uint32_t)sizeof tout, tcomb);
+                          tout, (uint32_t)sizeof tout);
     if (rc != ZPSE_BAD_MASK) {
         printf("FAIL hostile tile: mask mode 5 rc=%d\n", rc);
         (*fails_out)++;
@@ -184,7 +182,7 @@ static void hostile_tile_records(uint32_t *checks_out, uint32_t *fails_out)
     /* Reserved flag bit 6: the flags byte read as a mode is 0x41 (> 7). */
     trec[0] = (uint8_t)(ZPSE_TILE_FLAG_RESERVED_BIT | ZPSE_M_RAW_BITMAP);
     rc = zpse_tile_decode(&lanes, trec, (uint32_t)n, 0u, 1, tile, 0u,
-                          tout, (uint32_t)sizeof tout, tcomb);
+                          tout, (uint32_t)sizeof tout);
     if (rc != ZPSE_UNSUPPORTED_FEATURE) {
         printf("FAIL hostile tile: reserved flag / mode > 7 rc=%d\n", rc);
         (*fails_out)++;
@@ -195,7 +193,7 @@ static void hostile_tile_records(uint32_t *checks_out, uint32_t *fails_out)
     /* Residual payload truncated: the record is a byte short of the span
      * its header declares. */
     rc = zpse_tile_decode(&lanes, trec, (uint32_t)(n - 1), 0u, 1, tile, 0u,
-                          tout, (uint32_t)sizeof tout, tcomb);
+                          tout, (uint32_t)sizeof tout);
     if (rc != ZPSE_BAD_TILE_SIZE) {
         printf("FAIL hostile tile: truncated record rc=%d\n", rc);
         (*fails_out)++;
@@ -205,7 +203,7 @@ static void hostile_tile_records(uint32_t *checks_out, uint32_t *fails_out)
     /* Declared residual length past the record (need becomes 49 > 48). */
     trec[7] = 9u;
     rc = zpse_tile_decode(&lanes, trec, (uint32_t)n, 0u, 1, tile, 0u,
-                          tout, (uint32_t)sizeof tout, tcomb);
+                          tout, (uint32_t)sizeof tout);
     if (rc != ZPSE_BAD_TILE_SIZE) {
         printf("FAIL hostile tile: oversized residual_len rc=%d\n", rc);
         (*fails_out)++;

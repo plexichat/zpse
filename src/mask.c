@@ -222,7 +222,8 @@ int zpse_mask_test(const uint32_t words[8], uint16_t pos)
 #include <immintrin.h>
 #endif
 
-/* Branch-free SWAR popcount, kept as the fallback on every build. The
+#if !ZPSE_MASK_HAVE_SIMD
+/* Branch-free SWAR popcount, kept as the fallback on non-SIMD builds. The
  * builtin lowers to a libgcc call (__popcountdi2) unless the whole build is
  * compiled with -mpopcnt, which this portable codebase is not. */
 static int zpse_mask_popcount32_swar(uint32_t w)
@@ -232,6 +233,7 @@ static int zpse_mask_popcount32_swar(uint32_t w)
     w = (w + (w >> 4)) & 0x0F0F0F0Fu;
     return (int)((w * 0x01010101u) >> 24);
 }
+#endif
 
 #if ZPSE_MASK_HAVE_POPCNT
 /* One-time CPUID probe, cached exactly like crc32c.c's SSE4.2 probe and
@@ -314,8 +316,8 @@ static ZPSE_MASK_POPCNT int zpse_mask_popcount256_hw(const uint32_t words[8])
 }
 #endif /* ZPSE_MASK_HAVE_POPCNT */
 
-/* Runtime-dispatched count of one dense word: hardware POPCNT when CPUID
- * says it is there, the SWAR fold otherwise (all non-x86 builds). */
+#if !ZPSE_MASK_HAVE_SIMD
+/* Runtime-dispatched count of one dense word for non-SIMD builds. */
 static int zpse_mask_popcount32(uint32_t w)
 {
 #if ZPSE_MASK_HAVE_POPCNT
@@ -325,6 +327,7 @@ static int zpse_mask_popcount32(uint32_t w)
 #endif
     return zpse_mask_popcount32_swar(w);
 }
+#endif
 
 #if ZPSE_MASK_HAVE_SIMD
 /* Count of the one bits in one 16-byte half. Straight-line on purpose:
@@ -372,9 +375,6 @@ static int zpse_mask_popcount256(const uint32_t words[8])
     }
 #endif
 #if ZPSE_MASK_HAVE_SIMD
-    /* The single-word dispatcher is the fallback on builds without this
-     * fold; keep it live here so -Wunused-function stays quiet. */
-    (void)zpse_mask_popcount32;
     return zpse_mask_popcount256_sse2(words);
 #else
     {
@@ -650,9 +650,8 @@ reject:
 
 int zpse_mask_decode(uint8_t mask_mode, const uint8_t *payload,
                      uint16_t payload_len, uint16_t nt, uint16_t k,
-                     uint32_t words[8], uint8_t *comb_scratch)
+                     uint32_t words[8])
 {
-    (void)comb_scratch; /* kept in the signature; only mode 5 ever used it */
 #if ZPSE_MASK_HAVE_AVX2
     int have_avx2 = (ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u;
 #endif
@@ -816,7 +815,7 @@ int zpse_mask_decode(uint8_t mask_mode, const uint8_t *payload,
 
 int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
                      uint16_t nt, uint16_t k, uint8_t *payload_out,
-                     uint16_t payload_cap, uint8_t *comb_scratch)
+                     uint16_t payload_cap)
 {
     uint16_t c[256];
     uint16_t nc;
@@ -1065,6 +1064,5 @@ int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
     default:
         break;
     }
-    (void)comb_scratch;
     return ZPSE_BAD_MASK;
 }
