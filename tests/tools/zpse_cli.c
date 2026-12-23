@@ -1838,8 +1838,8 @@ static int encode_stream(const char *in_path, const char *out_path,
                 /* The pool keeps the same workers (and the same static
                  * block-to-worker assignment) across slabs, so the stream is
                  * byte for byte the one the per-slab call writes. Fall back to
-                 * that call when no pool was built -- one worker, ZPSE_MT off,
-                 * or a failed init -- which is the serial path unchanged. */
+                 * that call when no pool was built -- one worker or a failed
+                 * init -- which is the serial path unchanged. */
                 if (enc_pool != NULL) {
                     erc = zpse_encode_pool_run(enc_pool, src, got, block,
                                                enc_flags,

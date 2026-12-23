@@ -241,10 +241,10 @@ int main(void) {
         CHECK(e.comb == ea + ZPSE_E_OFF_COMB, "enc comb offset");
         /* The comb scratch is 8 KiB of arena, not a global table: its region
          * must stay clear of the neighbouring planes. Adjacent ends are fine
-         * (comb_end == shuf_start, comb_end == hist_start); an overlap is not. */
-        CHECK(d.comb + ZPSE_D_SZ_COMB <= d.shuf &&
+         * (comb_end == hist_start); an overlap is not. */
+        CHECK(d.comb + ZPSE_D_SZ_COMB <= d.lzbuf &&
               d.recon + ZPSE_D_SZ_RECON <= d.comb,
-              "dec comb clear of recon/shuf");
+              "dec comb clear of recon/lzbuf");
         CHECK(e.comb + ZPSE_E_SZ_COMB <= e.hist &&
               e.comb + ZPSE_E_SZ_COMB <= e.lz,
               "enc comb clear of hist/lz");

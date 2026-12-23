@@ -767,31 +767,6 @@ static uint32_t text_find(uint8_t *blk, uint32_t cap, const uint8_t *in,
     return 0u;
 }
 
-/* If the encoder has not selected TEXT for an input yet, build a legal TEXT
- * block directly from the public serializer and the public codec. This keeps
- * the wire checks running even before the encoder's form selection lands. */
-static uint32_t text_hand_build(uint8_t *blk, uint32_t cap, const uint8_t *in,
-                                uint32_t n, uint32_t seq, int last)
-{
-    ZpseBlockHeader h;
-    uint32_t plen, total;
-
-    plen = zpse_text_price(in, n);
-    if (plen == 0u) return 0u;
-    total = 16u + plen;
-    if (total > cap || total > 65535u) return 0u;
-    memset(&h, 0, sizeof h);
-    h.sync = ZPSE_BLOCK_SYNC_TEXT;
-    h.block_flags = (uint8_t)(ZPSE_B_RESET | (last ? ZPSE_B_LAST : 0u));
-    h.uncompressed_size = n;
-    h.compressed_block_size = total;
-    h.block_sequence_number = seq;
-    h.header_size = (uint8_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
-    zpse_block_header_serialize_text(blk, &h);
-    if (zpse_text_encode(in, n, blk + 16u, plen) != plen) return 0u;
-    return total;
-}
-
 static void test_text(void)
 {
     static const uint32_t ns[] = { 1u, 4095u, 4096u, 16384u, 65536u };
@@ -804,7 +779,7 @@ static void test_text(void)
     ZpseBlockHeader h;
     uint32_t n, c, seq, clen, olen, cs, us, level;
     unsigned i, k, f;
-    int rc, last, found;
+    int rc, last;
 
     /* 1. Byte-exact round-trip at every size, shape and level. Whether the
      * encoder actually selects TEXT is a separate concern; every form must
@@ -836,14 +811,10 @@ static void test_text(void)
     }
 
     /* 2/3. The exact TEXT header of an input that selects TEXT, and its probe.
-     * Prose is the shape the ASCII gate convicts; fall back to a hand-built
-     * block only if form selection has not landed in this build yet. */
+     * Prose is the shape the ASCII gate convicts. */
     seq = 0x77u; last = 0;
     text_build_input(tsrc, PAGE, 1);
     clen = text_find(tcomp, sizeof tcomp, tsrc, PAGE, seq, last, &level);
-    found = (clen >= 16u);
-    if (!found) clen = text_hand_build(tcomp, sizeof tcomp, tsrc, PAGE,
-                                       seq, last);
     CHECK(clen >= 16u, "text header: no TEXT block for 4096-byte prose");
     if (clen >= 16u) {
         uint8_t want[16];
@@ -872,8 +843,6 @@ static void test_text(void)
     seq = 0x9999u; last = 1;
     text_build_input(tsrc, TEXT_MAX, 1);
     clen = text_find(tcomp, sizeof tcomp, tsrc, TEXT_MAX, seq, last, &level);
-    if (clen < 16u)
-        clen = text_hand_build(tcomp, sizeof tcomp, tsrc, TEXT_MAX, seq, last);
     CHECK(clen >= 16u, "text 64 KiB: no TEXT block for prose");
     if (clen >= 16u) {
         CHECK(le16(tcomp + 6u) == 0u,
@@ -898,8 +867,6 @@ static void test_text(void)
     seq = 0x7u; last = 0;
     text_build_input(tsrc, PAGE, 1);
     clen = text_find(tcomp, sizeof tcomp, tsrc, PAGE, seq, last, &level);
-    if (clen < 16u)
-        clen = text_hand_build(tcomp, sizeof tcomp, tsrc, PAGE, seq, last);
     CHECK(clen >= 16u, "text retag: no TEXT block for prose");
     if (clen >= 16u) {
         memcpy(tcopy, tcomp, (size_t)clen);

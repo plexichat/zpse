@@ -59,7 +59,6 @@ int zpse_decoder_init(ZpseDecoder *d, void *arena_mem, size_t arena_len)
     d->recon = base + ZPSE_D_OFF_RECON;
     d->out_stage = base + ZPSE_D_OFF_OUT;
     d->comb = base + ZPSE_D_OFF_COMB;
-    d->shuf = base + ZPSE_D_OFF_SHUF;
     d->lzbuf = base + ZPSE_D_OFF_LZBUF;
     d->ntout_last_out = 0;
     zpse_decoder_reset(d);
@@ -91,7 +90,6 @@ int zpse_encoder_init(ZpseEncoder *e, void *arena_mem, size_t arena_len)
     e->best = base + ZPSE_E_OFF_BEST;
     e->comb = base + ZPSE_E_OFF_COMB;
     e->hist = base + ZPSE_E_OFF_HIST;
-    e->shuf = base + ZPSE_E_OFF_SHUF;
     e->lz = base + ZPSE_E_OFF_LZ;
     zpse_encoder_reset(e);
     return ZPSE_OK;

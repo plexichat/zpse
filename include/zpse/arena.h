@@ -21,7 +21,6 @@
 #define ZPSE_D_OFF_RECON    0x01000u
 #define ZPSE_D_OFF_OUT      0x51000u
 #define ZPSE_D_OFF_COMB     0xA1000u
-#define ZPSE_D_OFF_SHUF     0xA3000u
 /* Unpacked body of an LZ_TILE block: a 256 KiB block body needs its own
  * region rather than borrowing from recon/out_stage. */
 #define ZPSE_D_OFF_LZBUF    0xA4000u
@@ -30,7 +29,6 @@
 #define ZPSE_D_SZ_OUT       0x50000u
 /* 8 KiB generic scratch for dense/tile exception buffers. */
 #define ZPSE_D_SZ_COMB      0x02000u
-#define ZPSE_D_SZ_SHUF      0x01000u
 #define ZPSE_D_SZ_LZBUF     0x50000u
 
 /* Padding block decode leaves between the segment planes it writes for a
@@ -46,7 +44,6 @@
 #define ZPSE_E_OFF_BEST     0xF1000u
 #define ZPSE_E_OFF_COMB     0x141000u
 #define ZPSE_E_OFF_HIST     0x143000u
-#define ZPSE_E_OFF_SHUF     0x144000u
 #define ZPSE_E_OFF_LZ       0x145000u
 
 #define ZPSE_E_SZ_INPUT     0x50000u
@@ -56,7 +53,6 @@
 /* 8 KiB generic scratch, as in the decoder arena (see ZPSE_D_SZ_COMB). */
 #define ZPSE_E_SZ_COMB      0x02000u
 #define ZPSE_E_SZ_HIST      0x01000u
-#define ZPSE_E_SZ_SHUF      0x01000u
 /* 32 KiB of spare staging for the LZ4 pass. */
 #define ZPSE_E_SZ_LZ        0x08000u
 
@@ -65,7 +61,6 @@ typedef struct ZpseDecoder {
     uint8_t *recon;       /* transformed reconstruction (320 KiB) */
     uint8_t *out_stage;   /* output staging (320 KiB) */
     uint8_t *comb;        /* 8 KiB generic scratch (dense/tile exceptions) */
-    uint8_t *shuf;        /* 4 KiB shuffle/CRC consts */
     uint8_t *lzbuf;       /* 320 KiB: unpacked body of an LZ_TILE block */
     /* The plane the last zpse_segment_decode produced was one byte value
      * end to end, and which value. Set only by the dense constant form and
@@ -90,7 +85,6 @@ typedef struct ZpseEncoder {
     uint8_t *best;        /* 320 KiB best staging */
     uint8_t *comb;        /* 8 KiB generic scratch (dense/tile exceptions) */
     uint8_t *hist;        /* 4 KiB histogram/palette scratch */
-    uint8_t *shuf;        /* 4 KiB shuffle LUT + CRC consts */
     uint8_t *lz;          /* 32 KiB LZ scratch/staging (legacy table name) */
     /* Which optional fields this encoder emits (ZPSE_ENC_* in
      * constants.h). The one-shot API leaves it 0, i.e. no payload
