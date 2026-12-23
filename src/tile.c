@@ -2604,9 +2604,7 @@ int zpse_tile_fill_at_pred_reset(uint8_t predictor_id, const uint8_t *actual,
                 uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
                 uint8_t xhat;
 
-                if (fam == TILE_FAM_CONST) {
-                    xhat = c;
-                } else if (fam == TILE_FAM_STRIDE) {
+                if (fam == TILE_FAM_STRIDE) {
                     uint32_t d = seg_pos + (uint32_t)pos;
 
                     xhat = (d < s) ? initial_literal : seg_base[d - s];

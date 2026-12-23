@@ -2831,7 +2831,7 @@ ZPSE_HOT static int residual_encode_mode2(const uint8_t *exc_in, uint16_t k,
     if ((uint32_t)cap < total) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    if (total > 0u && out == 0) {
+    if (out == 0) {
         return ZPSE_BAD_ARG;
     }
     out[0] = m;
@@ -2980,7 +2980,7 @@ ZPSE_HOT static int residual_encode_mode3(const uint8_t *exc_in, uint16_t k,
     if ((uint32_t)cap < total) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    if (total > 0u && out == 0) {
+    if (out == 0) {
         return ZPSE_BAD_ARG;
     }
     out[0] = m;

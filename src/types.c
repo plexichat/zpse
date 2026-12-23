@@ -609,16 +609,10 @@ int zpse_segment_header_parse(ZpseSegmentHeader *out, const uint8_t *buf, uint32
         return ZPSE_UNSUPPORTED_FEATURE;
     }
 
-    /* The directory size and the reserved word are no longer carried: both
-     * had exactly one legal value (zero), so the bytes that held them said
-     * nothing. A reader that wants them still gets the only values a stream
-     * can have produced. */
     out->segment_decoded_size = dec_size;
     out->tile_count = tile_count;
     out->initial_literal = init_lit;
     out->segment_flags = sflags;
-    out->tile_directory_size = 0u;
-    out->reserved = 0u;
     return ZPSE_OK;
 }
 

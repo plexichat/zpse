@@ -55,7 +55,6 @@ int zpse_decoder_init(ZpseDecoder *d, void *arena_mem, size_t arena_len)
      *              them back; no other block shape touches it
      * The control-cushion region is reserved and never read, as is the
      * hole where the ORDER1/ORDER2 tables used to live. */
-    d->arena = base;
     d->recon = base + ZPSE_D_OFF_RECON;
     d->out_stage = base + ZPSE_D_OFF_OUT;
     d->comb = base + ZPSE_D_OFF_COMB;
@@ -83,7 +82,6 @@ int zpse_encoder_init(ZpseEncoder *e, void *arena_mem, size_t arena_len)
      * written before it is read (tstage by the forward transform, cand
      * by the trial, best by the winning memcpy, input/hist/comb by the tile
      * search). */
-    e->arena = base;
     e->input = base + ZPSE_E_OFF_INPUT;
     e->tstage = base + ZPSE_E_OFF_TSTAGE;
     e->cand = base + ZPSE_E_OFF_CAND;

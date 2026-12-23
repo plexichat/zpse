@@ -46,8 +46,6 @@ typedef struct ZpseSegmentHeader {
     uint16_t tile_count;
     uint8_t  initial_literal;
     uint8_t  segment_flags;
-    uint32_t tile_directory_size; /* MUST be 0 in v1 */
-    uint32_t reserved;            /* MUST be 0 */
 } ZpseSegmentHeader;
 
 typedef struct ZpseTileHeader {

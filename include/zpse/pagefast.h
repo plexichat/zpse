@@ -6,7 +6,7 @@
  *
  * The classes are ordered by specificity: the first one that applies wins.
  *   ZERO        every byte is 0
- *   ONE_VALUE   every byte is equal (info->value holds the byte)
+ *   ONE_VALUE   every byte is equal
  *   LOW_ALPHA   at most 16 distinct byte values (info->alpha in first-appearance
  *               order, info->nalpha entries)
  *   ASCII       every byte < 0x80
@@ -14,12 +14,8 @@
  *               least 7/8 of the lanes) while low bytes vary
  *   GENERIC     none of the above
  *
- * info->value is the first byte of the page (0 for n == 0); it is the
- * definitive fill only for ZERO and ONE_VALUE. info->alpha/nalpha are filled
- * whenever at most 16 distinct values were found, regardless of class, and
- * are zeroed when the alphabet overflowed 16. info->nzero is the exact count
- * of zero bytes (uint32_t, so it does not wrap for n up to 65536).
- * info->flags is reserved and is always 0.
+ * info->alpha/nalpha are filled whenever at most 16 distinct values were
+ * found, regardless of class, and are zeroed when the alphabet overflowed 16.
  *
  * info->lane_diff and info->zero_cnt expose the classifier's per-lane byte
  * statistics so a FLAT/SUBLANE encoder can build a 32-byte template from the
@@ -35,7 +31,7 @@
  * Both arrays are filled for every class and are bit-identical between the
  * scalar and AVX2 paths; for n == 0 they are all zero.
  *
- * n == 0 is reported as ZERO with nalpha == 0 and nzero == 0.
+ * n == 0 is reported as ZERO with nalpha == 0.
  *
  * No allocation, no state: the function is a pure function of (in, n). The
  * AVX2 kernel is selected at runtime on hosts where the ABI allows it; the
@@ -58,11 +54,8 @@ typedef enum ZpsePageClass {
 } ZpsePageClass;
 
 typedef struct ZpsePageInfo {
-    uint8_t  value;         /* ONE_VALUE / ZERO */
     uint8_t  alpha[16];     /* LOW_ALPHA, first-appearance order */
     uint8_t  nalpha;        /* entries in alpha, 0 if > 16 distinct */
-    uint32_t nzero;         /* count of zero bytes in the page */
-    uint32_t flags;         /* reserved, always 0 */
     uint8_t  lane_diff[32]; /* per-lane OR of (byte ^ lane's first byte) */
     uint16_t zero_cnt[32];  /* per-lane number of zero bytes, 0..n/32 */
 } ZpsePageInfo;

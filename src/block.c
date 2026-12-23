@@ -2417,9 +2417,7 @@ typedef struct {
 #define ZPSE_TRIAL_CAP_TIEFREE 0
 #endif
 
-static const ZpseLevel zpse_level[10] = {
-    /* 0: never used -- an empty level field normalises to BALANCED. */
-    { 0u, 0u },
+static const ZpseLevel zpse_level[9] = {
     /* 1 FASTEST: the probe's winner only, no match finder. */
     { 1u, 0u },
     /* 2: full nine-predictor prescreen, two trials. */
@@ -2444,7 +2442,7 @@ static const ZpseLevel zpse_level[10] = {
  * -- zpse_wf_flags_ok rejects it -- so the default is a bound, not a policy. */
 static const ZpseLevel *zpse_level_row(uint32_t lvl)
 {
-    return &zpse_level[lvl <= 9u ? lvl : 9u];
+    return &zpse_level[(lvl >= 1u && lvl <= 9u) ? lvl - 1u : 8u];
 }
 
 /* Does this encoder Huffman code a winning LZ payload? Either the caller

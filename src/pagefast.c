@@ -63,7 +63,6 @@ typedef struct ZpsePfAcc {
     uint16_t zero_cnt[32];
     uint32_t nzero;
     uint8_t  high_or;       /* OR of every byte & 0x80 */
-    uint8_t  first;
 } ZpsePfAcc;
 
 static void pf_acc_init(ZpsePfAcc *a, const uint8_t *in, uint32_t n)
@@ -75,7 +74,6 @@ static void pf_acc_init(ZpsePfAcc *a, const uint8_t *in, uint32_t n)
     for (i = 0u; i < k; i++) {
         a->ref[i] = in[i];
     }
-    a->first = k != 0u ? in[0] : 0u;
 }
 
 /* Append a newly discovered value to the first-appearance alphabet. */
@@ -183,9 +181,6 @@ static int pf_finish(const ZpsePfAcc *a, uint32_t n, ZpsePageInfo *info)
 {
     uint32_t i, bits = 0u, nalpha;
 
-    info->value = a->first;
-    info->flags = 0u;
-    info->nzero = a->nzero;
     /* Publish the per-lane stats from the shared accumulator. Both kernels
      * have finished filling a->lane_diff/zero_cnt by now (AVX2 stores them
      * after its main loop, scalar writes them via pf_add_byte), so copying

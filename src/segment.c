@@ -3127,8 +3127,6 @@ int zpse_segment_encode(ZpseEncoder *e, ZpseLaneState *lanes,
     h.tile_count = (uint16_t)tc;
     h.initial_literal = initial_literal;
     h.segment_flags = 0x01u;
-    h.tile_directory_size = 0u;
-    h.reserved = 0u;
     zpse_segment_header_serialize(payload_out, &h);
 
     /* Scratch record buffer for the speculative trials (the worst tile

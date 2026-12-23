@@ -15,6 +15,10 @@ so callers must rebuild against the new headers.
 - Removed `ZpseSegmentDirEntry` from `include/zpse/types.h`.
 - Removed unused fields and scratch regions from `ZpseDecoder` and
   `ZpseEncoder`. Context sizes changed; recompile all callers.
+- Removed the unused `value`, `nzero` and always-zero `flags` fields from
+  `ZpsePageInfo` in `include/zpse/pagefast.h`.
+- Removed the always-zero `tile_directory_size` and `reserved` fields from
+  `ZpseSegmentHeader` in `include/zpse/types.h`. The wire header is unchanged.
 - Removed the non-hint `zpse_block_at` and `zpse_frame_seek` wrappers. Use
   `zpse_block_at_ex` and `zpse_frame_seek_ex` with `dec_flags` set to 0 for
   the same result.

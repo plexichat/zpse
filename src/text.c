@@ -297,25 +297,6 @@ static ZPSE_TEXT_BMI2_TARGET uint32_t text_pack_bmi2(const uint8_t *in,
 #endif /* ZPSE_TEXT_HAVE_BMI2 */
 
 #if ZPSE_TEXT_HAVE_AVX2
-/* The scalar compact8 idiom applied to all four 64-bit lanes of a __m256i at
- * once, then one pshufb per 128-bit lane to drop the four zero holes. Each
- * 32-byte load consumes four groups; the 32-byte store emits their 28 payload
- * bytes plus four spare bytes at p+28..31 belonging to the next group, which
- * the strict `<` bound guarantees will be overwritten by the tail. */
-#define ZPSE_TEXT_COMPACT8_256(v) do {                                        \
-    __m256i _a = _mm256_and_si256((v), zc0);                                  \
-    __m256i _b = _mm256_srli_epi64(_mm256_and_si256((v), zc1), 1);            \
-    __m256i _c = _mm256_srli_epi64(_mm256_and_si256((v), zc2), 2);            \
-    __m256i _d = _mm256_srli_epi64(_mm256_and_si256((v), zc3), 3);            \
-    __m256i _e = _mm256_srli_epi64(_mm256_and_si256((v), zc4), 4);            \
-    __m256i _f = _mm256_srli_epi64(_mm256_and_si256((v), zc5), 5);            \
-    __m256i _g = _mm256_srli_epi64(_mm256_and_si256((v), zc6), 6);            \
-    __m256i _h = _mm256_srli_epi64(_mm256_and_si256((v), zc7), 7);            \
-    (v) = _mm256_or_si256(                                                    \
-        _mm256_or_si256(_mm256_or_si256(_a, _b), _mm256_or_si256(_c, _d)),    \
-        _mm256_or_si256(_mm256_or_si256(_e, _f), _mm256_or_si256(_g, _h)));   \
-} while (0)
-
 static ZPSE_TEXT_AVX2_TARGET uint32_t text_pack_avx2(const uint8_t *in,
                                                       uint32_t n, uint8_t *out)
 {
@@ -377,7 +358,6 @@ static ZPSE_TEXT_AVX2_TARGET uint32_t text_pack_avx2(const uint8_t *in,
     }
     return p;
 }
-#undef ZPSE_TEXT_COMPACT8_256
 #endif /* ZPSE_TEXT_HAVE_AVX2 */
 
 #if ZPSE_TEXT_HAVE_SSE2

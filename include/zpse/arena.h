@@ -57,7 +57,6 @@
 #define ZPSE_E_SZ_LZ        0x08000u
 
 typedef struct ZpseDecoder {
-    uint8_t *arena;       /* base, 64-B aligned, 1 MiB (incl. 320 KiB lzbuf) */
     uint8_t *recon;       /* transformed reconstruction (320 KiB) */
     uint8_t *out_stage;   /* output staging (320 KiB) */
     uint8_t *comb;        /* 8 KiB generic scratch (dense/tile exceptions) */
@@ -78,7 +77,6 @@ typedef struct ZpseDecoder {
 } ZpseDecoder;
 
 typedef struct ZpseEncoder {
-    uint8_t *arena;       /* base, 64-B aligned, 0x150000 */
     uint8_t *input;       /* 320 KiB */
     uint8_t *tstage;      /* 320 KiB */
     uint8_t *cand;        /* 320 KiB candidate staging */
