@@ -2,8 +2,9 @@
 #define ZPSE_API_H
 
 /* High-level one-shot API. Contexts borrow caller-owned arenas
- * (384 KiB decode / 464 KiB encode, 64-B aligned). No allocation,
- * no threads, no I/O inside. */
+ * (1024 KiB decode / 1344 KiB encode, 64-B aligned). The library does no
+ * heap allocation and no I/O. It keeps only idempotent process-wide caches
+ * (CPU feature detection and constant tables), never stream state. */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -62,12 +63,15 @@ int zpse_decompress_block_ex(const uint8_t *in, uint32_t in_len,
                              uint32_t *out_len_out,
                              uint32_t dec_flags, void *dec_arena);
 
-/* The one-shot frame calls below always emit a normal PSE1 frame; they never
- * emit FLAT7 ("F7P1" magic), including the indexed form. FLAT7 frames are
- * produced only by the CLI's fast path for whole-ASCII inputs or by explicit
- * zpse_flat7_encode calls. zpse_decompress_frame decodes both normal and
- * FLAT7 frames transparently. zpse_seek_frame returns ZPSE_UNSUPPORTED_FEATURE
- * for FLAT7, which has no block index. */
+/* The one-shot frame calls below never emit FLAT7 ("F7P1" magic), including
+ * the indexed form. Without a checksum they may emit a whole-frame form
+ * (ZRPK, RLE1, F64F, DCM1 or MRD1) before falling back to a normal PSE1
+ * frame; an indexed request or one with ZPSE_ENC_CHECKSUM always writes PSE1.
+ * FLAT7 frames are produced only by the CLI's fast path for whole-ASCII
+ * inputs or by explicit zpse_flat7_encode calls. zpse_decompress_frame
+ * decodes normal frames and every whole-frame magic transparently.
+ * zpse_seek_frame returns ZPSE_UNSUPPORTED_FEATURE for whole-frame streams,
+ * which have no block index. */
 /* One-shot frame calls. */
 int zpse_compress_frame(const uint8_t *in, size_t n,
                         uint8_t *out, size_t out_cap,

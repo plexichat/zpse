@@ -77,10 +77,11 @@ extern "C" {
 uint32_t zpse_f64fast_bound(uint32_t n);
 
 /* Encode one in-memory block.
- *  in       n bytes of input (n a nonzero multiple of 8).
- *  out      caller buffer, at least zpse_f64fast_bound(n) bytes.
- *  out_cap  capacity of out.
- *  out_len  receives the committed length, or 0 on decline.
+ *  in        n bytes of input (n a nonzero multiple of 8).
+ *  out       caller buffer, at least zpse_f64fast_bound(n) bytes.
+ *  out_cap   capacity of out.
+ *  out_len   receives the committed length, or 0 on decline.
+ *  enc_arena caller-owned ZPSE_ENC_ARENA_SIZE bytes, 64-byte aligned.
  * Returns ZPSE_F64FAST_COMMIT (1) when a payload was written, else
  * ZPSE_F64FAST_DECLINE (0): bad shape, no output room, no arena, or the
  * pinned frame is not smaller than the raw envelope would be. No bytes of
@@ -89,19 +90,15 @@ uint32_t zpse_f64fast_bound(uint32_t n);
  * store, while the final raw-envelope check can refuse after the pinned
  * frame has been staged there. */
 int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
-                        uint8_t *out, uint32_t out_cap, uint32_t *out_len);
+                        uint8_t *out, uint32_t out_cap, uint32_t *out_len,
+                        void *enc_arena);
 
-/* Decode a committed container into exactly n bytes.
- * Returns ZPSE_F64FAST_COMMIT (1) on success, ZPSE_F64FAST_DECLINE (0) on a
- * malformed/truncated/corrupt container or a decode failure. */
+/* Decode a committed container into exactly n bytes. dec_arena must point to
+ * ZPSE_DEC_ARENA_SIZE bytes, 64-byte aligned. Returns ZPSE_F64FAST_COMMIT (1)
+ * on success, ZPSE_F64FAST_DECLINE (0) on a malformed/truncated/corrupt
+ * container or a decode failure. */
 int zpse_f64fast_decode(const uint8_t *in, uint32_t in_len,
-                        uint8_t *out, uint32_t n);
-
-/* Free this thread's cached encoder/decoder arenas. Call this before a thread
- * exits: the arenas are lazily allocated and reused for the life of the
- * thread, and no TLS destructor is registered, so an exiting thread that
- * skips this leaks its arenas until process exit. */
-void zpse_f64fast_release(void);
+                        uint8_t *out, uint32_t n, void *dec_arena);
 
 #ifdef __cplusplus
 }

@@ -1283,7 +1283,8 @@ int zpse_compress_frame_parallel(const uint8_t *in, size_t n,
      * workers emit PSE1 above it and break byte equality with one call and N
      * calls. */
     if (with_index == 0 &&
-        zpse_whole_frame_try(in, n, out, out_cap, out_len_out, enc_flags)) {
+        zpse_whole_frame_try(in, n, out, out_cap, out_len_out, enc_flags,
+                             enc_arenas[0])) {
         return ZPSE_OK;
     }
     nblocks = n / (size_t)nominal_block_size +

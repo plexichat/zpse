@@ -44,8 +44,8 @@
  *   -q         bench: summary line only, no per-file rows
  *
  * Exit 0 on success, 1 on an I/O, codec or verification failure, 2 on a
- * usage error. The arenas are the documented sizes (464 KiB encode /
- * 384 KiB decode), 64-byte aligned, allocated once per run -- the same
+ * usage error. The arenas are the documented sizes (1344 KiB encode /
+ * 1024 KiB decode), 64-byte aligned, allocated once per run -- the same
  * shape an embedder uses.
  *
  * Throughputs are decimal (1 MB = 1e6 bytes) and measure the codec only:

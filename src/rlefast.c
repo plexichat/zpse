@@ -7,12 +7,6 @@
 #include <stddef.h>
 #include <string.h>
 
-/* Thread-local staging for the first 64 KiB of payload. A local array this
- * large makes GCC emit __chkstk (a page-by-page stack probe) on every call,
- * which costs more than the scan the fusion saves. TLS has no probe and keeps
- * the encoder thread-safe; the buffer is scratch, fully overwritten each call. */
-static _Thread_local uint8_t rlefast_staged[2u * ZPSE_RLEFAST_SAMPLE];
-
 static void rlefast_store32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)v;
@@ -53,24 +47,13 @@ uint32_t zpse_rlefast_bound(uint32_t n)
 int zpse_rlefast_encode(const uint8_t *in, uint32_t n,
                         uint8_t *out, uint32_t out_cap, uint32_t *out_len)
 {
-    /* Fused gate + emit. The old code walked the first 64 KiB twice: once to
-     * score the 90% gate, then again (as part of the full emit walk) to find
-     * the same runs. One walk now finds each run once and folds its gate
-     * contribution into `good`. A run is emitted as canonical (v,count) pairs
-     * in source order; a pair is staged while its source bytes are still
-     * inside the sample and written straight to `out` afterwards. Because a
-     * straddling pair is staged whole, the pair sequence -- and hence every
-     * accepted frame -- is byte-identical to the two-walk version.
-     *
-     * Nothing is written to `out` until the gate verdict is known, preserving
-     * the "decline leaves out completely untouched" contract: at most 2 bytes
-     * per sampled byte are staged in thread-local scratch. */
-    uint32_t staged_len = 0;
+    /* Two passes, no scratch: score the first sample, then emit the same
+     * canonical (value, count) pairs directly into the caller's buffer. A
+     * decline returns before the first write. */
     uint32_t good = 0;
     uint32_t pos = 0;
     uint32_t m = (n < ZPSE_RLEFAST_SAMPLE) ? n : ZPSE_RLEFAST_SAMPLE;
     uint32_t i;
-    int gate_done = 0;
 
     if (out_len == NULL)
         return 0;
@@ -84,57 +67,35 @@ int zpse_rlefast_encode(const uint8_t *in, uint32_t n,
     if ((uint64_t)out_cap < (uint64_t)zpse_rlefast_bound(n))
         return 0;
 
+    /* Gate pass: clipped at the sample end, as before. */
+    i = 0;
+    while (i < m) {
+        const uint8_t v = in[i];
+        uint32_t run = 1;
+
+        while (i + run < m && in[i + run] == v)
+            ++run;
+        if (v <= 127u && run >= ZPSE_RLEFAST_MIN_RUN)
+            good += run;
+        i += run;
+    }
+    if ((uint64_t)good * 10u < (uint64_t)m * 9u)
+        return 0;
+
+    rlefast_store32(out, ZPSE_RLEFAST_MAGIC);
+    rlefast_store32(out + 4, n);
+    rlefast_store32(out + 8, rlefast_crc32c(out, 8u));
+    pos = ZPSE_RLEFAST_HEADER_SIZE;
+
     i = 0;
     while (i < n) {
         const uint8_t v = in[i];
         uint32_t run = 1;
         uint32_t left;
-        uint32_t cur;
 
         while (i + run < n && in[i + run] == v)
             ++run;
-
-        /* Gate contribution. The old gate clipped its run at the sample end;
-         * clip the full-input run the same way so `good` -- and the 90%
-         * verdict -- are identical, including for a run straddling m. */
-        if (i < m) {
-            uint32_t grun = run;
-            if (grun > m - i)
-                grun = m - i;
-            if (v <= 127u && grun >= ZPSE_RLEFAST_MIN_RUN)
-                good += grun;
-        }
-
-        /* Emit this run as its canonical sequence of pairs. `left` bytes of
-         * value v remain; cur is the source position of the next pair. While
-         * the gate is pending, pairs go to the staging buffer; once it has
-         * passed, the loop below is the original tight emit loop (no per-pair
-         * gate branch). */
         left = run;
-        cur = i;
-        if (!gate_done) {
-            while (left != 0u && cur < m) {
-                uint32_t take = (left > ZPSE_RLEFAST_ESCAPE)
-                                    ? ZPSE_RLEFAST_ESCAPE : left;
-                rlefast_staged[staged_len++] = v;
-                rlefast_staged[staged_len++] = (left > ZPSE_RLEFAST_ESCAPE)
-                                           ? (uint8_t)ZPSE_RLEFAST_ESCAPE
-                                           : (uint8_t)(take - 1u);
-                cur += take;
-                left -= take;
-            }
-            if (left != 0u) {
-                /* The sample is complete: decide before committing anything. */
-                if ((uint64_t)good * 10u < (uint64_t)m * 9u)
-                    return 0;
-                rlefast_store32(out, ZPSE_RLEFAST_MAGIC);
-                rlefast_store32(out + 4, n);
-                rlefast_store32(out + 8, rlefast_crc32c(out, 8u));
-                memcpy(out + ZPSE_RLEFAST_HEADER_SIZE, rlefast_staged, staged_len);
-                pos = ZPSE_RLEFAST_HEADER_SIZE + staged_len;
-                gate_done = 1;
-            }
-        }
         while (left != 0u) {
             uint32_t take = (left > ZPSE_RLEFAST_ESCAPE)
                                 ? ZPSE_RLEFAST_ESCAPE : left;
@@ -147,17 +108,6 @@ int zpse_rlefast_encode(const uint8_t *in, uint32_t n,
             left -= take;
         }
         i += run;
-    }
-
-    if (!gate_done) {
-        /* n <= m: the whole input was the sample; decide at the end. */
-        if ((uint64_t)good * 10u < (uint64_t)m * 9u)
-            return 0;
-        rlefast_store32(out, ZPSE_RLEFAST_MAGIC);
-        rlefast_store32(out + 4, n);
-        rlefast_store32(out + 8, rlefast_crc32c(out, 8u));
-        memcpy(out + ZPSE_RLEFAST_HEADER_SIZE, rlefast_staged, staged_len);
-        pos = ZPSE_RLEFAST_HEADER_SIZE + staged_len;
     }
 
     *out_len = pos;

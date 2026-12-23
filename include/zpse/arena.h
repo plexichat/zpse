@@ -1,8 +1,9 @@
 #ifndef ZPSE_ARENA_H
 #define ZPSE_ARENA_H
 
-/* Fixed arena layouts. Caller-owned, 64-byte
- * aligned, zeroed at context creation. No allocation afterwards.
+/* Fixed arena layouts. Caller-owned and 64-byte aligned. The library does no
+ * heap allocation; each decoder/encoder context carves its fixed regions from
+ * its arena and initialises every region before it is read.
  *
  * Both arenas open with a 4 KiB (0x01000) control block at base 0x00000.
  * The block-sized staging regions are 0x50000 (320 KiB) each: a 256 KiB
@@ -74,6 +75,11 @@ typedef struct ZpseDecoder {
      * 320 KiB the decoder just wrote. */
     uint8_t seg_const;
     uint8_t seg_const_byte;
+    /* Last destination passed to the non-temporal output gate, so repeated
+     * decodes into the same buffer stay on write-back stores. Context state
+     * instead of thread-local storage keeps the library free of runtime TLS
+     * allocation. */
+    const uint8_t *ntout_last_out;
 } ZpseDecoder;
 
 typedef struct ZpseEncoder {

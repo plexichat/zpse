@@ -32,6 +32,12 @@
     - LZ4 source repository : https://github.com/lz4/lz4
 */
 
+/* zpse local policy: omit LZ4's heap-backed streaming API so compiling the
+ * vendored source on its own has no allocator references. */
+#ifndef LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION
+#  define LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION 1
+#endif
+
 /*-************************************
 *  Tuning parameters
 **************************************/

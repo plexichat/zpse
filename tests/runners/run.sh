@@ -45,7 +45,7 @@ same() {
 
 fail=0
 
-for t in test_roundtrip test_transforms test_hostile test_units test_stride3 test_dense test_decide test_fillpred test_lz test_huf test_ascii test_levels test_frame test_parallel test_sizes test_colref test_colcorpus test_pagedict test_pageforms test_flat7 test_nt_alignment; do
+for t in test_roundtrip test_transforms test_hostile test_units test_stride3 test_dense test_decide test_fillpred test_lz test_huf test_ascii test_levels test_frame test_alloc test_parallel test_sizes test_colref test_colcorpus test_pagedict test_pageforms test_flat7 test_nt_alignment; do
     src="$repo/tests/suites/$t.c"
     bin="$tmp/$t$exe"
     echo "=== build $t ==="
@@ -127,6 +127,14 @@ for suite in parity fuzz; do
         fi
     done
 done
+
+# Symbol-level allocation check: the library objects (default and ZPSE_MT)
+# must have no undefined heap allocator, mmap or runtime-TLS helper symbols.
+echo "=== no allocation symbols ==="
+if ! bash "$repo/tests/runners/check_no_alloc.sh"; then
+    echo "ALLOCATION CHECK FAILED"
+    fail=1
+fi
 
 # The parallel frame encoder is compiled out unless ZPSE_MT is defined, so
 # the loop above ran test_parallel against its serial fallback. Build the

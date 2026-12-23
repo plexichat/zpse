@@ -65,6 +65,7 @@ int zpse_decoder_init(ZpseDecoder *d, void *arena_mem, size_t arena_len)
     d->comb = base + ZPSE_D_OFF_COMB;
     d->shuf = base + ZPSE_D_OFF_SHUF;
     d->lzbuf = base + ZPSE_D_OFF_LZBUF;
+    d->ntout_last_out = 0;
     zpse_decoder_reset(d);
     return ZPSE_OK;
 }

@@ -26,67 +26,7 @@
 #include "zpse/transform.h"
 #include "zpse/types.h"
 
-#include <stdlib.h>
 #include <string.h>
-
-/* The cached arenas must stay per-thread: a process-global fallback would let
- * two threads share (and free) the same arena. Every compiler the build
- * supports has a real TLS spelling, so never silently drop to empty. */
-#if defined(_MSC_VER) && !defined(__clang__)
-#define F64FAST_TLS __declspec(thread)
-#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
-#define F64FAST_TLS _Thread_local
-#elif defined(__GNUC__) || defined(__clang__)
-/* GCC and Clang support __thread as an extension well before C11, including
- * clang-cl (which defines _MSC_VER but is excluded from the branch above). */
-#define F64FAST_TLS __thread
-#else
-#error "f64fast requires thread-local storage: build as C11, or use GCC/Clang (__thread) or MSVC (__declspec(thread))."
-#endif
-
-/* Cached, 64-byte aligned arenas. Kept per thread so neither direction pays
- * for a fresh mapping on every call; the library never clears these arenas
- * (it reinitialises every region before reading it).
- *
- * There is no portable TLS destructor here: __declspec(thread), _Thread_local
- * and __thread all have no C11/C++ destructor hook, and pthread/TSS keys would
- * require a threads library and edits outside this file. The caches therefore
- * leak on thread exit. Callers that create short-lived threads MUST call
- * zpse_f64fast_release() (ZPSE_F64FAST_RELEASE in the public header) once per
- * thread before it exits; for long-lived threads the leak is bounded at one
- * encoder and one decoder arena per thread. */
-static F64FAST_TLS uint8_t *f64fast_enc_arena;
-static F64FAST_TLS uint8_t *f64fast_dec_arena;
-
-static uint8_t *arena_get(uint8_t **slot, size_t bytes)
-{
-    uint8_t *p = *slot;
-    if (p == 0) {
-        void *raw = malloc(bytes + (size_t)ZPSE_ARENA_ALIGN + sizeof(void *));
-        uintptr_t from;
-        uintptr_t aligned;
-        if (raw == 0) return 0;
-        from = (uintptr_t)raw + sizeof(void *);
-        aligned = (from + (uintptr_t)ZPSE_ARENA_ALIGN - 1u) &
-                  ~((uintptr_t)ZPSE_ARENA_ALIGN - 1u);
-        ((void **)aligned)[-1] = raw; /* keep the malloc base for release */
-        p = (uint8_t *)aligned;
-        *slot = p;
-    }
-    return p;
-}
-
-void zpse_f64fast_release(void)
-{
-    if (f64fast_enc_arena) {
-        free(((void **)f64fast_enc_arena)[-1]);
-        f64fast_enc_arena = 0;
-    }
-    if (f64fast_dec_arena) {
-        free(((void **)f64fast_dec_arena)[-1]);
-        f64fast_dec_arena = 0;
-    }
-}
 
 /* envelope + frame header + raw input + generous tile/palette expansion
  * + one block's fixed overhead. The normal encoder needs the same slack;
@@ -148,13 +88,13 @@ static int looks_like_f64(const uint8_t *in, uint32_t n)
 }
 
 int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
-                        uint8_t *out, uint32_t out_cap, uint32_t *out_len)
+                        uint8_t *out, uint32_t out_cap, uint32_t *out_len,
+                        void *enc_arena)
 {
     ZpseEncoder e;
     ZpseLaneState lanes;
     ZpseFrameHeader fh;
     uint8_t meta[16];
-    uint8_t *arena;
     uint8_t *fb;
     uint32_t fcap;
     size_t pos = (size_t)ZPSE_FRAME_HEADER_SIZE;
@@ -162,7 +102,8 @@ int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
     uint32_t nb;
 
     if (out_len != 0) *out_len = 0u;
-    if (in == 0 || out == 0 || out_len == 0) return ZPSE_F64FAST_DECLINE;
+    if (in == 0 || out == 0 || out_len == 0 || enc_arena == 0)
+        return ZPSE_F64FAST_DECLINE;
     if (!looks_like_f64(in, n)) return ZPSE_F64FAST_DECLINE;
     /* Capacity gate in 64 bits: a uint32 bound() of 0 (invalid shape or
      * 1.5n + 65592 overflowing uint32) must never be read as "no room
@@ -185,8 +126,7 @@ int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
                             8u * ZPSE_SEGMENT_HEADER_SIZE) >= (uint64_t)n)
         return ZPSE_F64FAST_DECLINE;
 
-    arena = arena_get(&f64fast_enc_arena, ZPSE_ENC_ARENA_SIZE);
-    if (arena == 0 || zpse_encoder_init(&e, arena, ZPSE_ENC_ARENA_SIZE) != ZPSE_OK)
+    if (zpse_encoder_init(&e, enc_arena, ZPSE_ENC_ARENA_SIZE) != ZPSE_OK)
         return ZPSE_F64FAST_DECLINE;
     e.enc_flags = 0u;
     e.const_plane = 0;
@@ -301,16 +241,16 @@ int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
 }
 
 int zpse_f64fast_decode(const uint8_t *in, uint32_t in_len,
-                        uint8_t *out, uint32_t n)
+                        uint8_t *out, uint32_t n, void *dec_arena)
 {
     uint32_t tid, plen, crc;
     size_t ol = 0u;
     uint8_t flags;
-    uint8_t *arena;
     ZpseDecoder dec;
     int rc;
 
-    if (in == 0 || out == 0 || in_len < ZPSE_F64FAST_HEADER_SIZE)
+    if (in == 0 || out == 0 || dec_arena == 0 ||
+        in_len < ZPSE_F64FAST_HEADER_SIZE)
         return ZPSE_F64FAST_DECLINE;
     if (zpse_load_u32le(in) != ZPSE_F64FAST_MAGIC) return ZPSE_F64FAST_DECLINE;
     if (in[4] != ZPSE_F64FAST_VERSION) return ZPSE_F64FAST_DECLINE;
@@ -344,9 +284,8 @@ int zpse_f64fast_decode(const uint8_t *in, uint32_t in_len,
         tid != ZPSE_F64FAST_TID_PINNED)
         return ZPSE_F64FAST_DECLINE;
 
-    arena = arena_get(&f64fast_dec_arena, ZPSE_DEC_ARENA_SIZE);
-    if (arena == 0) return ZPSE_F64FAST_DECLINE;
-    if (zpse_decoder_init(&dec, arena, (size_t)ZPSE_DEC_ARENA_SIZE) != ZPSE_OK)
+    if (zpse_decoder_init(&dec, dec_arena, (size_t)ZPSE_DEC_ARENA_SIZE) !=
+        ZPSE_OK)
         return ZPSE_F64FAST_DECLINE;
     /* Decode the payload strictly as a normal PSE1 frame. Never route it back
      * through zpse_decompress_frame(): that dispatcher re-sniffs every

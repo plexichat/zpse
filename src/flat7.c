@@ -642,6 +642,7 @@ int zpse_flat7_decode_ex(const uint8_t *in, size_t in_len, uint8_t *out,
                          size_t out_cap, size_t *out_len_out,
                          uint32_t dec_flags)
 {
+    const uint8_t *last_out = 0;
     size_t n;
     size_t payload_off;
     uint32_t packed_len;
@@ -673,7 +674,7 @@ int zpse_flat7_decode_ex(const uint8_t *in, size_t in_len, uint8_t *out,
         if (n >= (size_t)UINT32_MAX) {
             return ZPSE_BAD_HEADER;
         }
-        if (zpse_ntout_ok(dec_flags, out, (uint32_t)n)) {
+        if (zpse_ntout_ok(&last_out, dec_flags, out, (uint32_t)n)) {
             zpse_ntout_copy(out, in + payload_off, (uint32_t)n);
         } else {
             memcpy(out, in + payload_off, n);

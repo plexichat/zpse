@@ -7,11 +7,6 @@
 #include "repack.c"
 #include "rlefast.c"
 #include "arena.c"
-#include "txf/bitshuffle16.c"
-#include "txf/bitshuffle32.c"
-#include "txf/delta264.c"
-#include "txf/wordxor64.c"
-#include "txf/tx_integrate.c"
 #include "types.c"
 #include "transform.c"
 #include "predictor.c"
@@ -20,7 +15,8 @@
 #include "dense.c"
 /* Vendored LZ4 1.10.0 supplies the single LZ4 codec. lz4block.c keeps
  * the existing block-form API but routes it through LZ4_compress_default /
- * LZ4_decompress_safe. */
+ * LZ4_decompress_safe. The vendored source disables its heap-backed
+ * streaming API, so the library object has no allocator references. */
 #include "vendor/lz4.c"
 #include "lz4block.c"
 #include "huf.c"
@@ -38,7 +34,3 @@
 #include "f64fast.c"
 #include "dpcm1.c"
 #include "mrd.c"
-/* The new whole-frame form goes last: it is not on any existing codec's hot
- * path, so keeping it at the end of the unity TU leaves the established
- * functions where they were. */
-#include "txf/bsm1.c"

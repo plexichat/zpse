@@ -239,9 +239,10 @@ static void flat_sublane_scalar(const uint8_t *restrict sub,
 
 /* ---- decoder + validation -------------------------------------------- */
 
-int zpse_flat_decode_ex(uint8_t codec, uint8_t param,
-                        const uint8_t *payload, uint32_t payload_len,
-                        uint8_t *out, uint32_t n, uint32_t dec_flags)
+int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
+                            const uint8_t *payload, uint32_t payload_len,
+                            uint8_t *out, uint32_t n, uint32_t dec_flags,
+                            const uint8_t **last_out)
 {
     uint32_t expected;
 
@@ -281,7 +282,7 @@ int zpse_flat_decode_ex(uint8_t codec, uint8_t param,
          * back of the destination -- the same shape as the RAW block copy.
          * The palette codecs below write every byte once in their kernels
          * and have no final copy to redirect, so only this codec changes. */
-        if (zpse_ntout_ok(dec_flags, out, n)) {
+        if (zpse_ntout_ok(last_out, dec_flags, out, n)) {
             zpse_ntout_copy(out, payload, n);
         } else {
             memcpy(out, payload, (size_t)n);
@@ -413,6 +414,16 @@ int zpse_flat_decode_ex(uint8_t codec, uint8_t param,
         return ZPSE_OK;
     }
     }
+}
+
+int zpse_flat_decode_ex(uint8_t codec, uint8_t param,
+                        const uint8_t *payload, uint32_t payload_len,
+                        uint8_t *out, uint32_t n, uint32_t dec_flags)
+{
+    const uint8_t *last_out = 0;
+
+    return zpse_flat_decode_ex_ctx(codec, param, payload, payload_len, out, n,
+                                   dec_flags, &last_out);
 }
 
 int zpse_flat_decode(uint8_t codec, uint8_t param,

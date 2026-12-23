@@ -14,7 +14,7 @@ $unity = Join-Path $repo "src/zpse_unity.c"
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "opencode/zpse-tests"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 $fail = 0
-foreach ($t in @("test_roundtrip", "test_transforms", "test_hostile", "test_units", "test_stride3", "test_dense", "test_decide", "test_fillpred", "test_lz", "test_huf", "test_ascii", "test_levels", "test_frame", "test_parallel", "test_sizes", "test_colref", "test_colcorpus", "test_pagedict", "test_pageforms", "test_flat7")) {
+foreach ($t in @("test_roundtrip", "test_transforms", "test_hostile", "test_units", "test_stride3", "test_dense", "test_decide", "test_fillpred", "test_lz", "test_huf", "test_ascii", "test_levels", "test_frame", "test_alloc", "test_parallel", "test_sizes", "test_colref", "test_colcorpus", "test_pagedict", "test_pageforms", "test_flat7", "test_nt_alignment")) {
     $src = Join-Path $repo "tests/suites/$t.c"
     $exe = Join-Path $tmp "$t.exe"
     Write-Output "=== build $t ==="
@@ -68,6 +68,75 @@ foreach ($suite in @("parity", "fuzz")) {
             Write-Output "$suite ok ($mode): $digDef identical streams"
         }
     }
+}
+
+Write-Output "=== no allocation symbols ==="
+$forbiddenSyms = @(
+    "malloc", "calloc", "realloc", "reallocarray", "free",
+    "aligned_alloc", "aligned_free", "posix_memalign", "memalign",
+    "valloc", "pvalloc", "alloca", "strdup", "strndup", "wcsdup",
+    "mmap", "mmap64", "munmap", "mremap", "sbrk", "brk",
+    "VirtualAlloc", "VirtualAllocEx", "VirtualFree", "VirtualReAlloc",
+    "HeapAlloc", "HeapReAlloc", "HeapFree", "HeapCreate",
+    "LocalAlloc", "LocalFree", "GlobalAlloc", "GlobalFree",
+    "emutls_get_address", "tls_get_addr"
+)
+function Normalise-Symbol([string]$sym) {
+    $s = $sym
+    if ($s.Contains("@")) { $s = $s.Split("@")[0] }
+    while ($s.StartsWith("_")) { $s = $s.Substring(1) }
+    if ($s.StartsWith("imp_")) {
+        $s = $s.Substring(4)
+        while ($s.StartsWith("_")) { $s = $s.Substring(1) }
+    }
+    return $s
+}
+$nmTool = $null
+foreach ($cand in @("nm", "llvm-nm")) {
+    if (Get-Command $cand -ErrorAction SilentlyContinue) { $nmTool = $cand; break }
+}
+if (-not $nmTool) {
+    Write-Output "ALLOCATION CHECK FAILED: neither nm nor llvm-nm is on PATH"
+    $fail = 1
+} else {
+    $scanNoAlloc = {
+        param([string]$obj, [string]$mode)
+        $syms = & $nmTool -u $obj 2>&1
+        if ($LASTEXITCODE -ne 0) { Write-Output "NO-ALLOC CHECK FAILED: nm ($mode)"; $script:fail = 1; return }
+        $bad = @()
+        foreach ($line in $syms) {
+            if (-not $line) { continue }
+            $sym = ($line -split '\s+')[-1]
+            if ($forbiddenSyms -contains (Normalise-Symbol $sym)) { $bad += $sym }
+        }
+        if ($bad.Count -gt 0) {
+            Write-Output "NO-ALLOC CHECK FAILED ($mode): allocator/TLS symbols: $($bad -join ' ')"
+            $script:fail = 1
+        } else {
+            Write-Output "ok ($mode): no allocator or runtime-TLS symbols"
+        }
+    }
+    foreach ($mode in @("default", "mt")) {
+        $obj = Join-Path $tmp "zpse_unity.$mode.o"
+        Write-Output "=== build zpse_unity ($mode) ==="
+        if ($mode -eq "mt") {
+            & gcc -std=c11 -O2 -DZPSE_MT -I $inc -c $unity -o $obj 2>&1
+        } else {
+            & gcc -std=c11 -O2 -I $inc -c $unity -o $obj 2>&1
+        }
+        if ($LASTEXITCODE -ne 0) { Write-Output "NO-ALLOC CHECK FAILED: build ($mode)"; $fail = 1 }
+        else { & $scanNoAlloc $obj $mode }
+    }
+    Write-Output "=== build zpse_unity (avx2 syntax) ==="
+    & gcc -std=c11 -O2 -DZPSE_AVX2_ABI_OK=1 -I $inc -fsyntax-only $unity 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Output "NO-ALLOC CHECK FAILED: AVX2 syntax build"; $fail = 1 }
+    else { Write-Output "ok (avx2 syntax): AVX2 code compiles" }
+    Write-Output "=== build vendored lz4 (standalone) ==="
+    $lz4obj = Join-Path $tmp "lz4.vendor.o"
+    & gcc -std=c11 -O2 -I (Join-Path $repo "src/vendor") -c (Join-Path $repo "src/vendor/lz4.c") -o $lz4obj 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Output "NO-ALLOC CHECK FAILED: build (vendor lz4)"; $fail = 1 }
+    else { & $scanNoAlloc $lz4obj "vendor-lz4" }
+    if ($fail -eq 0) { Write-Output "NO-ALLOC CHECK PASS" }
 }
 
 Write-Output "=== page kernels without AVX2 (ZPSE_AVX2_ABI_OK=0) ==="

@@ -59,7 +59,7 @@ one that does not should measure first.
 
 ## Why it does not live in the codec
 
-The encoder's state is a 464 KiB caller-owned arena, sized once and never
+The encoder's state is a 1344 KiB caller-owned arena, sized once and never
 allocated from (include/zpse/arena.h). An entry has to hold a whole encoded
 page -- 700 bytes for a text page, several kilobytes for a literal-heavy one --
 so 65,536 entries is hundreds of megabytes of buffers. That is the page store's

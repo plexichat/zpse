@@ -9,10 +9,10 @@
  *
  * The guard is shared across paths on purpose. A caller that decodes
  * successive blocks into the SAME address has a hot destination whichever
- * form those blocks used, so one per-thread "last output" slot covers them
- * all; a streaming caller that rotates buffers sees a new address and gets
- * the NT path. In the unity build (how the library is compiled) this header
- * is included once per translation unit, so there is exactly one slot.
+ * form those blocks used, so one "last output" slot in the caller's decoder
+ * context covers them all; a streaming caller that rotates buffers sees a
+ * new address and gets the NT path. Keeping the slot in caller-owned state
+ * avoids thread-local storage and any runtime TLS allocation.
  *
  * FORCE_SCALAR keeps every path on its original write-back store. */
 #ifndef ZPSE_NTOUT_H
@@ -47,25 +47,18 @@
 #define ZPSE_NT_MIN 4096u
 
 #if ZPSE_NTOUT_HAVE
-#if defined(_MSC_VER)
-#define ZPSE_NT_TLS __declspec(thread)
-#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
-#define ZPSE_NT_TLS _Thread_local
-#else
-#define ZPSE_NT_TLS
-#endif
-static ZPSE_NT_TLS const uint8_t *zpse_ntout_last_out;
-
 /* The exact gate: caller hint AND a block big enough to pay for the fence AND
- * a destination not just written by this thread. Always call this, even in
- * scalar builds, so the guard is updated identically on every build. */
-static ZPSE_NT_UNUSED int zpse_ntout_ok(uint32_t dec_flags, const uint8_t *dst, uint32_t n)
+ * a destination not just written through this context. Always call this, even
+ * in scalar builds, so the guard is updated identically on every build. */
+static ZPSE_NT_UNUSED int zpse_ntout_ok(const uint8_t **last_out,
+                                        uint32_t dec_flags,
+                                        const uint8_t *dst, uint32_t n)
 {
     int use_nt = (dec_flags & (uint32_t)ZPSE_DEC_STREAMING_OUTPUT) != 0u &&
                  n >= (uint32_t)ZPSE_NT_MIN &&
-                 dst != zpse_ntout_last_out;
+                 dst != *last_out;
 
-    zpse_ntout_last_out = dst;
+    *last_out = dst;
     return use_nt;
 }
 
@@ -141,8 +134,11 @@ static ZPSE_NT_UNUSED void zpse_ntout_fill(uint8_t *dst, uint8_t value, uint32_t
     }
 }
 #else /* !ZPSE_NTOUT_HAVE */
-static ZPSE_NT_UNUSED int zpse_ntout_ok(uint32_t dec_flags, const uint8_t *dst, uint32_t n)
+static ZPSE_NT_UNUSED int zpse_ntout_ok(const uint8_t **last_out,
+                                        uint32_t dec_flags,
+                                        const uint8_t *dst, uint32_t n)
 {
+    (void)last_out;
     (void)dec_flags;
     (void)dst;
     (void)n;

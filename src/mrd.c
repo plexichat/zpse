@@ -25,7 +25,6 @@
 
 #include "zpse/bits.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
@@ -110,24 +109,6 @@ static int mrd_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
             zeros * 20u >= sample);
 }
 
-int zpse_mrd_gate_public(const uint8_t *in, uint32_t n)
-{
-    uint32_t prefix, ns;
-
-    if (in == 0 || n < 4u || (n & 1u) != 0u) {
-        return 0;
-    }
-    prefix = mrd_prefix(in, n);
-    if ((prefix & 1u) != 0u || prefix > n - 2u) {
-        return 0;
-    }
-    ns = n / 2u - prefix / 2u;
-    if (ns < 2u) {
-        return 0;
-    }
-    return mrd_gate(in, prefix, ns);
-}
-
 uint32_t zpse_mrd_bound(uint32_t n)
 {
     uint64_t ns, b;
@@ -168,12 +149,11 @@ static uint32_t mrd_emit_run(uint8_t *dst, uint32_t run)
 int zpse_mrd_encode(const uint8_t *in, uint32_t n,
                      uint8_t *out, uint32_t out_cap, uint32_t *out_len)
 {
-    uint32_t prefix, ns, coff = 0u, ne = 0u, nruns = 0u, i;
+    uint32_t prefix, ns, ctrl_len = 0u, ne = 0u, nruns = 0u, i;
     uint64_t need;
     uint16_t first;
-    uint8_t *cs = 0, *esc = 0;
-    uint32_t zero_run = 0u, eoff = 0u;
-    int rc = ZPSE_MRD_DECLINE;
+    uint8_t *cs, *esc;
+    uint32_t zero_run = 0u, ctrl_off = 0u, esc_off = 0u;
 
     if (out_len != 0) *out_len = 0u;
     if (in == 0 || out == 0 || out_len == 0) return ZPSE_MRD_DECLINE;
@@ -197,45 +177,42 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
                 ++zero_run;
             } else {
                 if (zero_run >= MRD_MIN_RUN) {
-                    coff += mrd_emit_run(0, zero_run);
+                    ctrl_len += mrd_emit_run(0, zero_run);
                     ++nruns;
                 } else {
-                    coff += zero_run; /* literal zero bytes */
+                    ctrl_len += zero_run; /* literal zero bytes */
                 }
                 zero_run = 0u;
                 if (mrd_fits(d)) {
-                    ++coff;
+                    ++ctrl_len;
                 } else {
-                    ++coff; /* escape placeholder 0x00 */
+                    ++ctrl_len; /* escape placeholder 0x00 */
                     ++ne;
                 }
             }
             prev = s;
         }
         if (zero_run >= MRD_MIN_RUN) {
-            coff += mrd_emit_run(0, zero_run);
+            ctrl_len += mrd_emit_run(0, zero_run);
             ++nruns;
         } else {
-            coff += zero_run;
+            ctrl_len += zero_run;
         }
     }
 
     need = (uint64_t)ZPSE_MRD_HEADER_SIZE + (uint64_t)prefix +
-           (uint64_t)coff + 6u * (uint64_t)ne;
+           (uint64_t)ctrl_len + 6u * (uint64_t)ne;
     if (need > (uint64_t)n || (uint64_t)out_cap < need) {
         return ZPSE_MRD_DECLINE;
     }
 
-    cs = (uint8_t *)malloc((size_t)coff + 4u);
-    if (ne != 0u) esc = (uint8_t *)malloc((size_t)6u * ne);
-    if (cs == 0 || (ne != 0u && esc == 0)) {
-        free(cs); free(esc);
-        return ZPSE_MRD_DECLINE;
-    }
+    /* The caller's buffer holds the whole frame. The control stream goes
+     * directly after the header and prefix; the sorted escape table follows
+     * the control stream at the offset pass 1 computed. */
+    cs = out + ZPSE_MRD_HEADER_SIZE + prefix;
+    esc = cs + ctrl_len;
 
     /* Pass 2: fill the control stream and the sorted escape table. */
-    coff = 0u;
-    eoff = 0u;
     zero_run = 0u;
     {
         uint16_t prev = zpse_load_u16le(in + prefix);
@@ -247,52 +224,48 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
                 ++zero_run;
             } else {
                 if (zero_run >= MRD_MIN_RUN) {
-                    coff += mrd_emit_run(cs + coff, zero_run);
+                    ctrl_off += mrd_emit_run(cs + ctrl_off, zero_run);
                 } else {
                     uint32_t k;
-                    for (k = 0u; k < zero_run; ++k) cs[coff + k] = 0u;
-                    coff += zero_run;
+                    for (k = 0u; k < zero_run; ++k) cs[ctrl_off + k] = 0u;
+                    ctrl_off += zero_run;
                 }
                 zero_run = 0u;
                 if (mrd_fits(d)) {
-                    cs[coff++] = (uint8_t)(int8_t)d;
+                    cs[ctrl_off++] = (uint8_t)(int8_t)d;
                 } else {
-                    cs[coff++] = 0u; /* escape placeholder */
-                    zpse_store_u32le(esc + eoff, i - 1u);
-                    zpse_store_u16le(esc + eoff + 4u, (uint16_t)(int16_t)d);
-                    eoff += 6u;
+                    cs[ctrl_off++] = 0u; /* escape placeholder */
+                    zpse_store_u32le(esc + esc_off, i - 1u);
+                    zpse_store_u16le(esc + esc_off + 4u,
+                                     (uint16_t)(int16_t)d);
+                    esc_off += 6u;
                 }
             }
             prev = s;
         }
         if (zero_run >= MRD_MIN_RUN) {
-            coff += mrd_emit_run(cs + coff, zero_run);
+            ctrl_off += mrd_emit_run(cs + ctrl_off, zero_run);
         } else {
             uint32_t k;
-            for (k = 0u; k < zero_run; ++k) cs[coff + k] = 0u;
-            coff += zero_run;
+            for (k = 0u; k < zero_run; ++k) cs[ctrl_off + k] = 0u;
+            ctrl_off += zero_run;
         }
     }
 
-    /* Header, verbatim prefix, control stream, escape table. */
+    /* Header and verbatim prefix. The control stream and escape table are
+     * already in place after the prefix. */
     first = zpse_load_u16le(in + prefix);
     zpse_store_u32le(out, ZPSE_MRD_MAGIC);
     zpse_store_u32le(out + 4u, n);
     zpse_store_u16le(out + 8u, first);
     zpse_store_u16le(out + 10u, (uint16_t)prefix);
     zpse_store_u32le(out + 12u, ne);
-    zpse_store_u32le(out + 16u, coff);
+    zpse_store_u32le(out + 16u, ctrl_len);
     zpse_store_u32le(out + 20u, nruns);
     memcpy(out + ZPSE_MRD_HEADER_SIZE, in, prefix);
-    memcpy(out + ZPSE_MRD_HEADER_SIZE + prefix, cs, coff);
-    if (ne != 0u) {
-        memcpy(out + ZPSE_MRD_HEADER_SIZE + prefix + coff, esc, (size_t)6u * ne);
-    }
 
     *out_len = (uint32_t)need;
-    rc = ZPSE_MRD_COMMIT;
-    free(cs); free(esc);
-    return rc;
+    return ZPSE_MRD_COMMIT;
 }
 
 int zpse_mrd_decode(const uint8_t *in, uint32_t in_len,

@@ -13,7 +13,6 @@
 #include "zpse/tile.h"
 #include "zpse/transform.h"
 #include "zpse/types.h"
-#include "txf/zpse_tx.h"
 
 #include <string.h>
 #if defined(ZPSE_TRACE_TRIALS)
@@ -22,8 +21,8 @@
 
 /* Non-temporal decode output for opt-in streaming callers lives in ntout.h.
  * It is the exact mechanism shipped in f8447d1 for the RAW/no-CRC copy -- the
- * same ZPSE_DEC_STREAMING_OUTPUT hint, the same cutoff and the same per-thread
- * hot-destination guard -- lifted so every decode path that writes its output
+ * same ZPSE_DEC_STREAMING_OUTPUT hint, the same cutoff and the same decoder-
+ * context hot-destination guard -- lifted so every decode path that writes its output
  * once, contiguously and without reading it back can use it too. A caller that
  * decodes successive blocks into the SAME address has a hot destination
  * whichever form those blocks used (measured: 1.2 us memcpy against 3.3 us NT
@@ -57,6 +56,10 @@ int zpse_flat_decode(uint8_t codec, uint8_t param, const uint8_t *payload,
 int zpse_flat_decode_ex(uint8_t codec, uint8_t param, const uint8_t *payload,
                         uint32_t payload_len, uint8_t *out, uint32_t n,
                         uint32_t dec_flags);
+int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
+                            const uint8_t *payload, uint32_t payload_len,
+                            uint8_t *out, uint32_t n, uint32_t dec_flags,
+                            const uint8_t **last_out);
 
 /* The TEXT page form (sync 0x50BA) keeps its codec in text.c. As with FLAT,
  * include no codec header: block.c declares only what it calls, so this file
@@ -453,8 +456,7 @@ int zpse_block_probe(const uint8_t *in, uint32_t in_len,
     return ZPSE_OK;
 }
 
-static int zpse_block_decode_impl(ZpseDecoder *d, const uint8_t *in,
-                                  uint32_t in_len,
+int zpse_block_decode_ex(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,
                       uint8_t *output, uint32_t out_cap,
                       uint32_t *out_len_out, uint32_t dec_flags)
 {
@@ -522,7 +524,7 @@ static int zpse_block_decode_impl(ZpseDecoder *d, const uint8_t *in,
         /* A one-value page fills the caller's output exactly once, with no
          * read of those bytes before the token completes: the same shape as
          * the RAW copy, so it gets the same gated non-temporal store. */
-        if (zpse_ntout_ok(dec_flags, output, n_tok)) {
+        if (zpse_ntout_ok(&d->ntout_last_out, dec_flags, output, n_tok)) {
             zpse_ntout_fill(output, value, n_tok);
         } else {
             memset(output, value, n_tok);
@@ -563,10 +565,11 @@ static int zpse_block_decode_impl(ZpseDecoder *d, const uint8_t *in,
         if (out_cap < fh.uncompressed_size) {
             return ZPSE_OUTPUT_OVERFLOW;
         }
-        frc = zpse_flat_decode_ex(fh.transform_id,
-                                  (uint8_t)fh.transform_meta_size,
-                                  in + ZPSE_BLOCK_HEADER_SIZE_SHORT, plen,
-                                  output, fh.uncompressed_size, dec_flags);
+        frc = zpse_flat_decode_ex_ctx(fh.transform_id,
+                                      (uint8_t)fh.transform_meta_size,
+                                      in + ZPSE_BLOCK_HEADER_SIZE_SHORT, plen,
+                                      output, fh.uncompressed_size, dec_flags,
+                                      &d->ntout_last_out);
         if (frc != ZPSE_OK) {
             return frc;
         }
@@ -648,9 +651,7 @@ static int zpse_block_decode_impl(ZpseDecoder *d, const uint8_t *in,
     if ((h.block_flags & ZPSE_B_RESET) == 0) {
         return ZPSE_BAD_HEADER;
     }
-    /* reserved0 carries the one-shot whole-block transform tag; 12..15 are
-     * the typed transforms, every other value stays reserved. */
-    if (h.reserved0 != 0u && (h.reserved0 < 12u || h.reserved0 > 15u)) {
+    if (h.reserved0 != 0) {
         return ZPSE_UNSUPPORTED_FEATURE;
     }
     if (h.predictor_profile != 0) {
@@ -702,7 +703,7 @@ static int zpse_block_decode_impl(ZpseDecoder *d, const uint8_t *in,
              * sfence, and only for a destination it has not just written.
              * With the hint clear this is the original memcpy, byte for byte
              * and timing for timing, so existing callers are unchanged. */
-            if (zpse_ntout_ok(dec_flags, output, n)) {
+            if (zpse_ntout_ok(&d->ntout_last_out, dec_flags, output, n)) {
                 zpse_ntout_copy(output, in + hdr, n);
             } else {
                 memcpy(output, in + hdr, n);
@@ -1050,54 +1051,6 @@ static int zpse_block_decode_impl(ZpseDecoder *d, const uint8_t *in,
         *out_len_out = n;
     }
     return (int)n;
-}
-
-/* One-shot inverse of the whole-block pre-transform. The envelope's CRC has
- * already been checked, so a corrupt stream cannot steer the typed inverse
- * past a guard. For the identity-shaped envelope the plane is decoded into
- * staging and the inverse writes the caller's buffer directly. */
-int zpse_block_decode_ex(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,
-                       uint8_t *output, uint32_t out_cap,
-                       uint32_t *out_len_out, uint32_t dec_flags)
-{
-    int tid = 0;
-    int rc;
-
-    if (in_len >= (uint32_t)ZPSE_BLOCK_HEADER_SIZE &&
-        zpse_load_u16le(in) == (uint16_t)ZPSE_BLOCK_SYNC) {
-        uint8_t t = in[19]; /* reserved0: pre-transform tag */
-
-        if (t >= (uint8_t)12 && t <= (uint8_t)15) {
-            tid = (int)t;
-        }
-    }
-    {
-        /* Only the identity shape can be staged this way; any other envelope
-         * may use out_stage for its own planes. */
-        int fused = (in_len >= (uint32_t)ZPSE_BLOCK_HEADER_SIZE &&
-                     zpse_load_u16le(in) == (uint16_t)ZPSE_BLOCK_SYNC &&
-                     in[12] == 0u && in[13] == 1u && in[19] >= 12u);
-
-        rc = zpse_block_decode_impl(d, in, in_len,
-                                    fused ? d->out_stage : output,
-                                    fused ? (uint32_t)65536u : out_cap,
-                                    out_len_out, dec_flags);
-        if (rc >= 0 && tid != 0) {
-            uint32_t n = (uint32_t)rc;
-
-            if (fused) {
-                if (!zpse_tx_inverse(tid, d->out_stage, n, output)) {
-                    return ZPSE_BAD_TRANSFORM;
-                }
-            } else {
-                if (!zpse_tx_inverse(tid, output, n, d->out_stage)) {
-                    return ZPSE_BAD_TRANSFORM;
-                }
-                memcpy(output, d->out_stage, n);
-            }
-        }
-    }
-    return rc;
 }
 
 int zpse_block_decode(ZpseDecoder *d, const uint8_t *in, uint32_t in_len,

@@ -25,8 +25,10 @@
  *
  * Threading is compiled in only when ZPSE_MT is defined (POSIX: add
  * -pthread). Without it this is the serial encoder behind a different
- * name, so a caller can ship one build. The library still never allocates:
- * the caller owns the arenas, one per worker.
+ * name, so a caller can ship one build. The library never calls a heap
+ * allocator: the caller owns the arenas, one per worker. With ZPSE_MT, the
+ * OS allocates each worker's stack as part of thread creation; that is the
+ * only allocation associated with the library.
  */
 
 #include <stddef.h>
@@ -50,7 +52,7 @@ extern "C" {
 
 /* Encode `in` as one frame using up to `threads` workers.
  *
- * `enc_arenas` holds `arena_count` caller-owned 464 KiB encode arenas
+ * `enc_arenas` holds `arena_count` caller-owned 1344 KiB encode arenas
  * (ZPSE_ENC_ARENA_SIZE, 64-B aligned); the number of workers is
  * min(threads, arena_count, blocks) and `threads` 0 or 1 means one worker.
  * With threads > 1 the caller's buffer must hold the reserved layout --
@@ -111,7 +113,8 @@ typedef int (*ZpseBlockEmit)(void *ctx, uint32_t seq, const uint8_t *block,
  * byte slots at a stride of that size, up to ZPSE_MT_MAX_DEPTH of them per
  * worker; `ready` and `lens` are caller-owned `int` and `uint32_t` scratch of
  * one entry per slot per ZPSE_MT_CTRL_STRIDE, and `ready` is cleared here.
- * The library still never allocates. Worker `w` owns slots `w`,
+ * The library still makes no heap allocation (with ZPSE_MT, the OS allocates
+ * worker stacks). Worker `w` owns slots `w`,
  * `w + workers`, ... `w + (depth - 1) * workers` and encodes blocks `w`,
  * `w + n`, `w + 2n`, ... into them in that order, so a slot has exactly one
  * writer and the writer thread frees a slot only after emitting it.
@@ -160,7 +163,7 @@ int zpse_compress_frame_stream(const uint8_t *in, size_t in_len,
  * bytes at one core. Block k lands at k * nominal_block_size in `output`,
  * so the decoded frame is the sequential one, byte for byte.
  *
- * `dec_arenas` holds `arena_count` caller-owned 384 KiB decode arenas
+ * `dec_arenas` holds `arena_count` caller-owned 1024 KiB decode arenas
  * (ZPSE_DEC_ARENA_SIZE, 64-B aligned). A worker has no other state and no
  * buffer of its own: it decodes block k into `output + k * nominal` and
  * writes nothing outside it, so two workers cannot touch the same byte. That
@@ -228,7 +231,8 @@ int zpse_decompress_batch_parallel(const uint8_t *in,
  * of times. These calls keep the workers alive between batches: the caller
  * owns one scratch buffer and one decode arena per worker, and the workers
  * sleep on a condition variable until the next batch is published. The
- * library still never allocates; threads are capped at arena_count and at
+ * library never calls a heap allocator (with ZPSE_MT, the OS allocates worker
+ * stacks); threads are capped at arena_count and at
  * ZPSE_MT_MAX_THREADS. Without ZPSE_MT the pool is a serial decoder behind
  * the same API, so a caller can ship one build.
  *
@@ -273,9 +277,10 @@ void zpse_batch_pool_free(ZpseBatchPool *pool);
  * slabs: the caller owns one scratch buffer (which holds the pool and one
  * encoder per participant) and one encode arena per worker, and the workers
  * sleep on a condition variable until the next slab is published. The library
- * still never allocates; threads are capped at arena_count and at
- * ZPSE_MT_MAX_THREADS (internal). Without ZPSE_MT the pool is the serial
- * stream encoder behind the same API, so a caller can ship one build.
+ * never calls a heap allocator (with ZPSE_MT, the OS allocates worker stacks);
+ * threads are capped at arena_count and at ZPSE_MT_MAX_THREADS (internal).
+ * Without ZPSE_MT the pool is the serial stream encoder behind the same API,
+ * so a caller can ship one build.
  *
  * ZPSE_ENCODE_POOL_SCRATCH_SIZE(threads) is the exact byte count of scratch
  * needed for `threads` participants (the calling thread plus threads-1
