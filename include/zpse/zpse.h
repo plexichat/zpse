@@ -12,7 +12,7 @@
  * ZPSE_VERSION_STRING is assembled from the parts below by the
  * preprocessor, and zpse_version_string() returns exactly that string, so
  * there is no second literal to fall out of step with them. */
-#define ZPSE_VERSION_MAJOR      1
+#define ZPSE_VERSION_MAJOR      2
 #define ZPSE_VERSION_MINOR      0
 #define ZPSE_VERSION_PATCH      0
 

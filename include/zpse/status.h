@@ -1,7 +1,7 @@
 #ifndef ZPSE_STATUS_H
 #define ZPSE_STATUS_H
 
-/* ZPSE v1.0.0 status codes. 0 = OK; negative = error. */
+/* ZPSE status codes. 0 = OK; negative = error. */
 
 typedef enum ZpseStatus {
     ZPSE_OK                     =  0,

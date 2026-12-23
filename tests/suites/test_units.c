@@ -30,7 +30,7 @@ int main(void) {
         CHECK(strcmp(zpse_version_string(), ZPSE_VERSION_STRING) == 0,
               "version: accessor %s, macro %s", zpse_version_string(),
               ZPSE_VERSION_STRING);
-        CHECK(strcmp(ZPSE_VERSION_STRING, "1.0.0") == 0,
+        CHECK(strcmp(ZPSE_VERSION_STRING, "2.0.0") == 0,
               "version: %s", ZPSE_VERSION_STRING);
         CHECK(zpse_crc32c(v, 9) == 0xE3069283u, "crc check value");
         CHECK(zpse_crc32c(v, 0) == 0u, "crc empty == 0");
@@ -87,8 +87,8 @@ int main(void) {
      * that path must still reject a corrupt one -- and must not claim the
      * shortcut when the dense records disagree about their value. */
     {
-        static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-        static unsigned char da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+        _Alignas(64) static unsigned char ea[ZPSE_ENC_ARENA_SIZE];
+        _Alignas(64) static unsigned char da[ZPSE_DEC_ARENA_SIZE];
         static uint8_t in[65536], comp[512], out[65536];
         ZpseBlockHeader h;
         uint32_t cl = 0, ol = 0;
@@ -156,8 +156,8 @@ int main(void) {
      * delta-coded plane), so the levels are measured on the case that costs
      * the sweep the most. */
     {
-        static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
-        static unsigned char da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
+        _Alignas(64) static unsigned char ea[ZPSE_ENC_ARENA_SIZE];
+        _Alignas(64) static unsigned char da[ZPSE_DEC_ARENA_SIZE];
         static uint8_t in[65536], comp[200000], out[65536];
         static const uint32_t levels[3] = {
             (uint32_t)ZPSE_ENC_SPEED_BALANCED,
@@ -219,8 +219,8 @@ int main(void) {
     /* Arenas. */
     {
         ZpseDecoder d; ZpseEncoder e;
-        static unsigned char da[ZPSE_DEC_ARENA_SIZE] __attribute__((aligned(64)));
-        static unsigned char ea[ZPSE_ENC_ARENA_SIZE] __attribute__((aligned(64)));
+        _Alignas(64) static unsigned char da[ZPSE_DEC_ARENA_SIZE];
+        _Alignas(64) static unsigned char ea[ZPSE_ENC_ARENA_SIZE];
         /* The init functions size-check against these totals: one byte short
          * is refused, the exact size is accepted. Pin the totals so a layout
          * change that moves a carve cannot slip through. */
