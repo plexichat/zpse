@@ -34,23 +34,6 @@ static inline uint32_t blk_budget(uint32_t n, uint32_t physical)
 #define ZPSE_DECIDE_TILES 4u
 #endif
 
-/* LZ screen parameters. The LZ decision uses ZPSE_LZ_MIN_BPC at every
- * level because raw LZ4 writes the same stream at every effort level. */
-#define ZPSE_LZ4_SCREEN_NUM 18u
-#define ZPSE_LZ4_SCREEN_SAMPLES 2u
-
-/* ---- The LZ4 form's decode bill, one global acceleration factor ---- *
- *
- * An LZ4 stream decodes at the speed of its own command loop, so its rate
- * follows the average run length between sequences. The form is taken when
- * its commands average at least ZPSE_LZ_BPC_CROSS / ZPSE_LZ_ACCEL output
- * bytes. Every level shares this one bill. */
-#ifndef ZPSE_LZ_BPC_CROSS
-#define ZPSE_LZ_BPC_CROSS 96u
-#endif
-#define ZPSE_LZ_ACCEL 16u
-#define ZPSE_LZ_MIN_BPC (ZPSE_LZ_BPC_CROSS / ZPSE_LZ_ACCEL)
-
 /* The smallest win that pays for the LZ form's slower decode. A stream one
  * byte smaller is not worth trading a 12 GB/s decoder for a command loop,
  * and the rule is deliberately coarse: the LZ form's own size is estimated
@@ -77,14 +60,12 @@ uint32_t zpse_block_proxy_exact(ZpseEncoder *e, const uint8_t *in,
 /* LZ candidate screening and trial stream writer (src/lzplan.c). */
 int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                          uint8_t tid, uint8_t sc, const uint8_t *mb,
-                         uint16_t meta_len, uint32_t speed,
-                         int have_best, uint32_t best_total,
-                         uint32_t cache[2]);
+                         uint16_t meta_len, int have_best,
+                         uint32_t best_total, uint32_t cache[2]);
 int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
                                uint32_t n, uint8_t tid, uint8_t sc,
                                const uint8_t *mb, uint16_t meta_len,
-                               uint32_t speed, int have_best,
-                               uint32_t best_total);
+                               int have_best, uint32_t best_total);
 int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
                        int have_best, uint32_t best_total);
 void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total);

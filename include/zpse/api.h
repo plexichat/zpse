@@ -39,8 +39,9 @@ int zpse_compress_block(const uint8_t *in, uint32_t n,
  * trials one at a time and never run the match finder, and levels 5-9 also
  * offer the intra-block LZ4 form as one more candidate -- one screen and one
  * decode bill shared by the whole tier, since LZ4 writes the same stream at
- * every level. The deep rungs differ only in their sweep trial cap and
- * tie_field cut, so adjacent rungs can tie. Levels run 1 = FASTEST ...
+ * every level. Levels 5-7 share the same sweep trial cap and tie_field cut,
+ * levels 8-9 drop the cut, and level 9 also offers Huffman coding on a
+ * winning LZ payload; adjacent rungs can tie. Levels run 1 = FASTEST ...
  * 9 = MAX (see include/zpse/constants.h). No level changes the format:
  * every level's stream is read by the same decoder, and a block is only
  * ever written in the form that came out smallest. */

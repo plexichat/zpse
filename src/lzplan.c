@@ -11,6 +11,23 @@
 
 #include <string.h>
 
+/* LZ screen parameters. The LZ decision uses ZPSE_LZ_MIN_BPC at every
+ * level because raw LZ4 writes the same stream at every effort level. */
+#define ZPSE_LZ4_SCREEN_NUM 18u
+#define ZPSE_LZ4_SCREEN_SAMPLES 2u
+
+/* ---- The LZ4 form's decode bill, one global acceleration factor ---- *
+ *
+ * An LZ4 stream decodes at the speed of its own command loop, so its rate
+ * follows the average run length between sequences. The form is taken when
+ * its commands average at least ZPSE_LZ_BPC_CROSS / ZPSE_LZ_ACCEL output
+ * bytes. Every level shares this one bill. */
+#ifndef ZPSE_LZ_BPC_CROSS
+#define ZPSE_LZ_BPC_CROSS 96u
+#endif
+#define ZPSE_LZ_ACCEL 16u
+#define ZPSE_LZ_MIN_BPC (ZPSE_LZ_BPC_CROSS / ZPSE_LZ_ACCEL)
+
 /* The margin the final LZ screen asks for on a block shorter than
  * ZPSE_LZ_FINAL_SHORT_N, as a multiplier on the shared screen ratio.
  *
@@ -62,7 +79,8 @@
  * a bigger span to win on. A longer sample also measured worse on the
  * columnar corpus and on the ladder ordering. Levels 5-9 share one LZ4
  * screen and one decode bill; only trials and tie_field differ down the
- * ladder. */
+ * ladder; down the ladder trials and tie_field differ, and level 9 also
+ * offers Huffman coding on a winning LZ payload. */
 #ifndef ZPSE_LZ_SCREEN_BYTES
 /* 1 KiB, and a longer sample was tried and refused.
  *
@@ -184,12 +202,10 @@ static int zpse_block_lz_sample_can_win(uint32_t lz_s, uint32_t sn,
  * pass reaches. The second sample is paid only by a block the first has
  * already convicted, which is the block that was about to pay a full pass. */
 int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
-                                uint8_t tid, uint8_t sc, const uint8_t *mb,
-                                uint16_t meta_len, uint32_t speed,
-                                int have_best, uint32_t best_total,
-                                uint32_t cache[2])
+                         uint8_t tid, uint8_t sc, const uint8_t *mb,
+                         uint16_t meta_len, int have_best,
+                         uint32_t best_total, uint32_t cache[2])
 {
-    (void)speed; /* LZ4 screens are level-independent; see ZPSE_LZ4_SCREEN_NUM. */
     uint32_t sn = n < (uint32_t)ZPSE_LZ_SCREEN_BYTES
                       ? n
                       : (uint32_t)ZPSE_LZ_SCREEN_BYTES;
@@ -222,8 +238,8 @@ int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     /* The screen samples with the same LZ4 encoder the writer stage uses, so
      * its estimate and the stream it guards cannot disagree about the codec.
      * The thresholds it is compared against (ZPSE_LZ_SCREEN_DEN, the slack
-     * ratio, the samples the ladder adds) keep the values they were swept
-     * with, which is what holds the level ladder's ordering. */
+     * ratio, ZPSE_LZ4_SCREEN_SAMPLES) keep the values they were swept with,
+     * which is what holds the level ladder's ordering. */
     if (use_cache) {
         /* The full-size screen already measured this same slot-0 shape on
          * the same head sample. Only the second-sample question below depends
@@ -302,17 +318,15 @@ int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
  * rather than a second codec's estimator.
  *
  * Everything else is the first screen's: the same sample size, the same
- * level margin (so the ladder's monotonicity is the ladder's, not this
- * function's), the same tile price of the same shape, and the same second
- * sample for a block the first one convicts. Both stages budget the same
- * minimum LZ payload, so the sample-scaled estimate is the same one. */
+ * shared screen margin (so the ladder's monotonicity is the ladder's, not
+ * this function's), the same tile price of the same shape, and the same
+ * second sample for a block the first one convicts. Both stages budget the
+ * same minimum LZ payload, so the sample-scaled estimate is the same one. */
 int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
-                                      uint32_t n, uint8_t tid, uint8_t sc,
-                                      const uint8_t *mb, uint16_t meta_len,
-                                      uint32_t speed, int have_best,
-                                      uint32_t best_total)
+                               uint32_t n, uint8_t tid, uint8_t sc,
+                               const uint8_t *mb, uint16_t meta_len,
+                               int have_best, uint32_t best_total)
 {
-    (void)speed; /* LZ4 encoding is level-independent; see ZPSE_LZ4_SCREEN_NUM. */
     uint32_t sn = n < (uint32_t)ZPSE_LZ_SCREEN_BYTES
                       ? n
                       : (uint32_t)ZPSE_LZ_SCREEN_BYTES;
@@ -459,9 +473,9 @@ static uint32_t zpse_block_lz_encode(ZpseEncoder *e, const uint8_t *in,
 }
 
 int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
-                              uint32_t in_crc, int is_last, uint32_t seq,
-                              uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                              uint32_t *cmds_out)
+                       uint32_t in_crc, int is_last, uint32_t seq,
+                       uint8_t *dst, uint32_t cap, uint32_t *total_out,
+                       uint32_t *cmds_out)
 {
     ZpseBlockHeader h;
     uint8_t flags;
@@ -496,9 +510,9 @@ int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 
 /* The match-finder candidate: the one canonical LZ4 form. */
 int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
-                             uint32_t in_crc, int is_last, uint32_t seq,
-                             uint8_t *dst, uint32_t cap, uint32_t *total_out,
-                             uint32_t *cmds_out)
+                      uint32_t in_crc, int is_last, uint32_t seq,
+                      uint8_t *dst, uint32_t cap, uint32_t *total_out,
+                      uint32_t *cmds_out)
 {
     ZpseBlockHeader h;
     uint8_t flags;

@@ -236,9 +236,10 @@
  * command loop rather than the tile reconstruction, which is why one decode
  * bill caps how many commands per output byte it will accept, the same at
  * every level. Levels 5-9 also share one LZ4 screen and one decode bill (see
- * src/block_internal.h). The bill is free on the encode side: it only
- * filters streams the pass has already produced, so it can never make a
- * block pay for a pass. Down the ladder only trials and tie_field vary.
+ * src/lzplan.c). The bill is free on the encode side: it only filters
+ * streams the pass has already produced, so it can never make a block pay
+ * for a pass. Down the ladder trials and tie_field vary; level 9 also offers
+ * Huffman coding on a winning LZ payload.
  *
  *  1  ZPSE_ENC_SPEED_FASTEST  one trial per block: the probe's winner, on the
  *                              cheap prescreen that tries only the three
@@ -300,8 +301,8 @@
  * level 6. Levels 5, 6 and 7 share the same trial cap and tie-field cut, so
  * they write the same streams; levels 8 and 9 drop the tie-field cut, and
  * level 9 also offers Huffman coding for a winning LZ payload. Levels 5-9
- * share one LZ4 screen and one decode bill (see src/block_internal.h). The
- * default stays at 6 for compatibility with existing callers. */
+ * share one LZ4 screen and one decode bill (see src/lzplan.c). The default
+ * stays at 6 for compatibility with existing callers. */
 #define ZPSE_ENC_SPEED_DEFAULT  (ZPSE_ENC_SPEED_L6 >> ZPSE_ENC_SPEED_SHIFT)
 
 /* Extract the level number (1-9) from the options field, normalising the

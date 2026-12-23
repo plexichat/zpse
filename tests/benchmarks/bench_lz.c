@@ -31,7 +31,7 @@
  * a transpose behind it, whose stream has already outgrown the block when
  * it overflows the candidate buffer (ZPSE_OUTPUT_OVERFLOW, not a budget
  * stop). See tests/tools/enc_profile and the ZPSE_BLOCK_STATS counters in
- * src/lzplan.c for the split.
+ * src/block.c for the split.
  */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L

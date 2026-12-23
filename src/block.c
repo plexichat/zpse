@@ -4272,7 +4272,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             lz_screen_win = zpse_block_lz_screen(
                 e, in, n, tids[0], scounts[0],
                 meta_lens[0] > 0 ? meta_bufs[0] : in,
-                meta_lens[0], lz_speed, 1, atotal, 0);
+                meta_lens[0], 1, atotal, 0);
 
             /* ---- The TEXT fast path: use the screen's verdict ---------- *
              *
@@ -4477,9 +4477,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
         zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
         zpse_block_lz_screen(e, in, n, tids[0], scounts[0],
                              meta_lens[0] > 0 ? meta_bufs[0] : in,
-                             meta_lens[0],
-                             e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK, 0,
-                             0u, lz_cache)) {
+                             meta_lens[0], 0, 0u, lz_cache)) {
         uint32_t lz_total = 0u;
         int lrc;
 
@@ -4755,8 +4753,8 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * of a tile reconstruction. Which levels run the match finder at all is
      * zpse_block_lz_level (BALANCED and deeper price every block), and what
      * they will trade for it is the shared acceleration factor (see
-     * ZPSE_LZ_ACCEL): the match finder is a full pass over the block, so it
-     * is the most expensive candidate in the sweep. */
+     * ZPSE_LZ_ACCEL in src/lzplan.c): the match finder is a full pass over
+     * the block, so it is the most expensive candidate in the sweep. */
     if (!lz_done &&
         zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
         e->lz != 0) {
@@ -4777,8 +4775,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             zpse_block_lz_screen(e, in, n, tids[0], scounts[0],
                                  meta_lens[0] > 0 ? meta_bufs[0] : in,
                                  meta_lens[0],
-                                 e->enc_flags &
-                                     (uint32_t)ZPSE_ENC_SPEED_MASK,
                                  have_best, best_total, lz_cache)) {
             uint32_t lz_total = 0u;
 
@@ -4970,10 +4966,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
         }
         if (!zpse_block_lz_final_screen(e, in, n, tids[wi], scounts[wi],
                                         meta_lens[wi] > 0 ? meta_bufs[wi] : in,
-                                        meta_lens[wi],
-                                        e->enc_flags &
-                                            (uint32_t)ZPSE_ENC_SPEED_MASK,
-                                        1, best_total)) {
+                                        meta_lens[wi], 1, best_total)) {
             goto lz_final_done;
         }
         uint32_t t2 = 0u;
