@@ -97,7 +97,6 @@ uint32_t zpse_block_gated;
  * screen that accepts it too often actually costs. */
 uint32_t zpse_block_lz_passes;
 uint64_t zpse_block_lz_pass_cycles;
-uint64_t zpse_block_screen_cycles;
 /* Blocks the finder wrote with no tile trial at all, split by the stage that
  * decided it: the pre-sweep screen (full-size blocks) and the gate's own
  * exact comparison (an ASCII block, whose seven-bit total is arithmetic). */
@@ -130,9 +129,6 @@ uint32_t zpse_block_first_trial_lost;
 uint32_t zpse_block_margin_sum;
 /* The best price the probe produced. Summed, for a per-block average. */
 uint32_t zpse_block_price_sum;
-/* Blocks where the probe's winner was also the trial loop's winner: the
- * probe got it right. */
-uint32_t zpse_block_probe_correct;
 /* Cycles spent in the decision probe (exact prices) and in the trial
  * loop (full block encodes), so the split between "deciding which shape to
  * try" and "trying the shapes" is measured rather than assumed. Read

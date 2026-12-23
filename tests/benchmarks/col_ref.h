@@ -290,11 +290,6 @@ static inline __m128i zpse_colref_eq64(__m128i a, __m128i b)
     return _mm_and_si128(c, _mm_shuffle_epi32(c, 0xB1));
 }
 
-static inline __m128i zpse_colref_ne64(__m128i a, __m128i b)
-{
-    return _mm_xor_si128(zpse_colref_eq64(a, b), _mm_set1_epi32(-1));
-}
-
 /* Signed 32-bit lane max: the compare's mask selects the larger half. */
 static inline __m128i zpse_colref_max_epi32(__m128i a, __m128i b)
 {
