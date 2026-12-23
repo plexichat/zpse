@@ -109,7 +109,7 @@ static void roundtrip_cases(void)
             CHECK(pl <= sizeof payload, "shape %d size %u: payload %u", kind,
                   n, pl);
             memset(out, 0xA5, sizeof out);
-            CHECK(zpse_lz_decode(payload, pl, out, n) == ZPSE_OK,
+            CHECK(zpse_lz4_decode(payload, pl, out, n) == ZPSE_OK,
                   "shape %d size %u: decode refused", kind, n);
             CHECK(memcmp(out, plain, n) == 0,
                   "shape %d size %u: bytes differ", kind, n);
@@ -141,25 +141,25 @@ static void hostile_cases(void)
         return;
     }
     memset(out, 0, sizeof out);
-    CHECK(zpse_lz_decode(payload, pl, out, (uint32_t)sizeof seed) == ZPSE_OK,
+    CHECK(zpse_lz4_decode(payload, pl, out, (uint32_t)sizeof seed) == ZPSE_OK,
           "seed stream");
     CHECK(memcmp(out, seed, sizeof seed) == 0, "seed bytes");
 
     /* No LZ4 block at all, a header claiming zero commands, a truncated
      * block, a wrong output length and a zero output length are all refused. */
-    CHECK(zpse_lz_decode(payload, 4u, out, (uint32_t)sizeof seed) == ZPSE_BAD_LZ,
+    CHECK(zpse_lz4_decode(payload, 4u, out, (uint32_t)sizeof seed) == ZPSE_BAD_LZ,
           "no stream");
     zpse_store_u32le(payload + 4u, 0u);
-    CHECK(zpse_lz_decode(payload, pl, out, (uint32_t)sizeof seed) == ZPSE_BAD_LZ,
+    CHECK(zpse_lz4_decode(payload, pl, out, (uint32_t)sizeof seed) == ZPSE_BAD_LZ,
           "no commands");
     zpse_store_u32le(payload + 4u, 1u);
-    CHECK(zpse_lz_decode(payload, pl - 1u, out, (uint32_t)sizeof seed) ==
+    CHECK(zpse_lz4_decode(payload, pl - 1u, out, (uint32_t)sizeof seed) ==
               ZPSE_BAD_LZ,
           "partial block");
-    CHECK(zpse_lz_decode(payload, pl, out, (uint32_t)sizeof seed + 1u) ==
+    CHECK(zpse_lz4_decode(payload, pl, out, (uint32_t)sizeof seed + 1u) ==
               ZPSE_BAD_LZ,
           "wrong output size");
-    CHECK(zpse_lz_decode(payload, pl, out, 0u) == ZPSE_BAD_LZ, "no output");
+    CHECK(zpse_lz4_decode(payload, pl, out, 0u) == ZPSE_BAD_LZ, "no output");
 
     /* Every truncation of a real payload, and every byte corrupted, has to
      * come back as a status. The decode is allowed to write into `out` as
@@ -169,7 +169,7 @@ static void hostile_cases(void)
     pl = zpse_lz4_encode(plain, 65536u, payload, (uint32_t)sizeof payload);
     CHECK(pl > 0u, "fuzz payload");
     for (n = 0; n < pl; n = (n < 64u ? n + 1u : n + 37u)) {
-        int rc = zpse_lz_decode(payload, n, out, 65536);
+        int rc = zpse_lz4_decode(payload, n, out, 65536);
         CHECK(rc == ZPSE_OK ? n == pl : 1, "truncated %u accepted", n);
     }
     for (n = 0; n < 4000u; n++) {
@@ -177,7 +177,7 @@ static void hostile_cases(void)
         uint8_t keep = payload[at];
 
         payload[at] ^= (uint8_t)(1u << (rnd() & 7u));
-        (void)zpse_lz_decode(payload, pl, out, 65536);
+        (void)zpse_lz4_decode(payload, pl, out, 65536);
         payload[at] = keep;
     }
 }
@@ -268,7 +268,7 @@ static void no_match_cases(void)
     CHECK(pl > 0u, "no-match block: no payload");
     if (pl > 0u) {
         memset(out, 0xA5, sizeof out);
-        CHECK(zpse_lz_decode(payload, pl, out, 65536u) == ZPSE_OK,
+        CHECK(zpse_lz4_decode(payload, pl, out, 65536u) == ZPSE_OK,
               "no-match block: decode refused");
         CHECK(memcmp(out, plain, 65536u) == 0,
               "no-match block: bytes differ");
@@ -337,7 +337,7 @@ static void large_block_cases(void)
                 continue;
             }
             memset(out, 0xA5, sizeof out);
-            CHECK(zpse_lz_decode(payload, pl, out, n) == ZPSE_OK,
+            CHECK(zpse_lz4_decode(payload, pl, out, n) == ZPSE_OK,
                   "large shape %d size %u: decode refused", kind, n);
             CHECK(memcmp(out, plain, n) == 0,
                   "large shape %d size %u: bytes differ", kind, n);
@@ -396,7 +396,7 @@ static void large_block_cases(void)
                 continue;
             }
             memset(out, 0xA5, sizeof out);
-            CHECK(zpse_lz_decode(payload, pl, out, 16384u) == ZPSE_OK,
+            CHECK(zpse_lz4_decode(payload, pl, out, 16384u) == ZPSE_OK,
                   "large soup seed %u: decode refused", seed);
             CHECK(memcmp(out, plain, 16384u) == 0,
                   "large soup seed %u: bytes differ", seed);
@@ -454,7 +454,7 @@ static void fixture_cases(void)
             return;
         }
         memset(out, 0xA5, sizeof out);
-        CHECK(zpse_lz_decode(payload, pl, out, 16384u) == ZPSE_OK,
+        CHECK(zpse_lz4_decode(payload, pl, out, 16384u) == ZPSE_OK,
               "lazy fixture: decode refused");
         CHECK(memcmp(out, plain, 16384u) == 0, "lazy fixture: bytes differ");
     }

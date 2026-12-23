@@ -33,24 +33,7 @@
  * sync and codec ids come from constants.h; the decoder lives in flat.h. Do
  * not include flat.h here: it declares the codecs as an enum while
  * constants.h defines the same names as macros, so a TU that has both would
- * not preprocess. The #ifndef fallbacks and the local prototype keep this
- * file buildable on its own before either header lands; they are exactly the
- * values/prototype those headers define. */
-#ifndef ZPSE_BLOCK_SYNC_FLAT
-#define ZPSE_BLOCK_SYNC_FLAT ((uint16_t)0x50B9)
-#endif
-#ifndef ZPSE_FLAT_RAW
-#define ZPSE_FLAT_RAW ((uint8_t)0)
-#endif
-#ifndef ZPSE_FLAT_NIBBLE4
-#define ZPSE_FLAT_NIBBLE4 ((uint8_t)1)
-#endif
-#ifndef ZPSE_FLAT_BIT2
-#define ZPSE_FLAT_BIT2 ((uint8_t)2)
-#endif
-#ifndef ZPSE_FLAT_SUBLELANE
-#define ZPSE_FLAT_SUBLELANE ((uint8_t)3)
-#endif
+ * not preprocess. These prototypes keep this file buildable on its own. */
 int zpse_flat_decode(uint8_t codec, uint8_t param, const uint8_t *payload,
                      uint32_t payload_len, uint8_t *out, uint32_t n);
 int zpse_flat_decode_ex(uint8_t codec, uint8_t param, const uint8_t *payload,
@@ -79,35 +62,7 @@ uint32_t zpse_text_price(const uint8_t *in, uint32_t n);
  * intentionally not included here (see the note above). */
 uint32_t zpse_text_encode_ascii(const uint8_t *in, uint32_t n, uint8_t *dst,
                                 uint32_t cap);
-/* The classifier and its result type live in their own header so a caller can
- * use the same classes. Keep a local copy here for a standalone build of this
- * file made before that header lands. */
-#if defined(__has_include)
-#if __has_include("zpse/pagefast.h")
 #include "zpse/pagefast.h"
-#define ZPSE_BLOCK_HAVE_PAGEFAST 1
-#endif
-#endif
-#ifndef ZPSE_BLOCK_HAVE_PAGEFAST
-typedef enum {
-    ZPSE_PAGE_ZERO,
-    ZPSE_PAGE_ONE_VALUE,
-    ZPSE_PAGE_LOW_ALPHA,
-    ZPSE_PAGE_ASCII,
-    ZPSE_PAGE_POINTER,
-    ZPSE_PAGE_GENERIC
-} ZpsePageClass;
-typedef struct {
-    uint8_t value;
-    uint8_t alpha[16];
-    uint8_t nalpha;
-    uint16_t nzero;
-    uint32_t flags;
-    uint8_t lane_diff[32];
-    uint8_t zero_cnt[32];
-} ZpsePageInfo;
-int zpse_page_classify(const uint8_t *in, uint32_t n, ZpsePageInfo *info);
-#endif
 
 /* Capacity of the transform sweep's candidate list, and of one candidate's
  * transform metadata. The list used to hold three shapes -- RAW_BYTES,
@@ -2789,21 +2744,6 @@ static uint32_t zpse_lz_min_bpc(uint32_t speed)
     return bpc == 0u ? 1u : bpc;
 }
 
-/* Do the two cheap levels run the match finder too? Off by default, and the
- * measurement is why. On the three structured-text corpora the form wins
- * 1.09 -> 2.03/2.63/2.52, but the pass that finds it runs at ~600 MB/s while
- * the tile encoder runs at 2.4 GB/s on the same blocks, so FASTEST's encode
- * on those cases falls from 2320 MB/s to 391 -- slower than the DEFAULT
- * level, which is the one thing an effort ladder must not do: the levels
- * would no longer be ordered in time, and a caller asking for the fastest
- * setting would get a five-times-slower encoder. The default and the deepest
- * level pay that pass for the ratio (BALANCED 1900 -> 426 MB/s on JSON for
- * 1.09 -> 2.05, and prose at MAX 1.09 -> 1.33); FASTEST and FASTER keep the
- * tile stream and their own 2.4 GB/s. */
-#ifndef ZPSE_LZ_CHEAP_LEVELS
-#define ZPSE_LZ_CHEAP_LEVELS 0
-#endif
-
 /* Does this encoder Huffman code a winning LZ payload? Either the caller
  * asked (ZPSE_ENC_HUF), or the level is deep enough that its own trade is
  * size rather than rate (ZPSE_HUF_MIN_LEVEL, MAX by default). It is not a
@@ -2835,35 +2775,11 @@ static int zpse_block_winner_is_lz(ZpseEncoder *e, const uint8_t *out,
 }
 
 /* Which levels run the match finder at all: BALANCED and deeper price
- * every block -- the pass is what those levels are for -- and, when
- * ZPSE_LZ_CHEAP_LEVELS is on, the cheap levels price only the blocks the
- * ASCII gate has already convicted of being text, which is the one piece of
- * evidence about the tile family the gate hands back for free. */
-static int zpse_block_lz_level(uint32_t speed, uint32_t ascii_gate)
+ * every block -- the pass is what those levels are for. */
+static int zpse_block_lz_level(uint32_t speed)
 {
-    uint32_t lvl = zpse_enc_speed(speed);
-    (void)ascii_gate;
-#if ZPSE_LZ_CHEAP_LEVELS
-    return lvl >= ZPSE_ENC_SPEED_LZ_MIN || ascii_gate != 0u;
-#else
-    return lvl >= ZPSE_ENC_SPEED_LZ_MIN;
-#endif
+    return zpse_enc_speed(speed) >= ZPSE_ENC_SPEED_LZ_MIN;
 }
-
-/* The match table the screen used to sample with.
- *
- * The screen samples 512 bytes on a page and 1 KiB on a larger block. This
- * knob (and the 2^13 ceiling) comes from the old caller-supplied match table,
- * where a table sized to the sample instead of the block was worth measuring;
- * the measurements are in docs/HISTORY.md. src/lz4block.c now owns its own
- * match search, so the screens call zpse_lz4_encode_sample with no table at
- * all and the knob is retained only for the level ladder's sizing. */
-#ifndef ZPSE_LZ_SCREEN_HASH_BITS
-#define ZPSE_LZ_SCREEN_HASH_BITS ZPSE_LZ_HASH_BITS
-#endif
-#if ZPSE_LZ_SCREEN_HASH_BITS > 13
-#error "the screen's table is the page's 16 KiB region; more bits do not fit"
-#endif
 
 /* ---- The sample screen the LZ candidate passes first ---------------- *
  *
@@ -2951,19 +2867,6 @@ static int zpse_block_lz_level(uint32_t speed, uint32_t ascii_gate)
 #ifndef ZPSE_LZ_SCREEN_PAGE_BYTES
 #define ZPSE_LZ_SCREEN_PAGE_BYTES 512u
 #endif
-/* Gated experiment: a longer LZ screen sample on ASCII text only.
- *
- * A 4 KiB sample took Silesia from 2.03:1 to 2.16:1 but hurt the columnar
- * corpus (see the ZPSE_LZ_SCREEN_BYTES note above), so it is offered behind
- * ZPSE_LZ_SCREEN_TEXT_GATE and applied only to blocks the ASCII gate accepted.
- * OFF by default: with the flag at 0 every screen -- and every output byte --
- * is exactly as before. */
-#ifndef ZPSE_LZ_SCREEN_TEXT_GATE
-#define ZPSE_LZ_SCREEN_TEXT_GATE 0
-#endif
-#ifndef ZPSE_LZ_SCREEN_TEXT_BYTES
-#define ZPSE_LZ_SCREEN_TEXT_BYTES 4096u
-#endif
 #ifndef ZPSE_LZ_SCREEN_DEN
 #define ZPSE_LZ_SCREEN_DEN 16u
 #endif
@@ -3043,18 +2946,6 @@ static int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     uint32_t sn = n < (uint32_t)ZPSE_LZ_SCREEN_BYTES
                       ? n
                       : (uint32_t)ZPSE_LZ_SCREEN_BYTES;
-#if ZPSE_LZ_SCREEN_TEXT_GATE
-    /* Gated experiment (ZPSE_LZ_SCREEN_TEXT_GATE): the 4 KiB sample on text
-     * only. e->ascii_gate is set before the LZ screens run; the n >= MAX test
-     * keeps this to full blocks, so the page branch below (short blocks) and
-     * the ordinary corpus are untouched. With the flag off this whole arm is
-     * compiled out and the sample is exactly as before. */
-    if (e->ascii_gate != 0u && n >= 65536u /* full-block heuristic, pinned to the published 64 KiB size */) {
-        sn = n < (uint32_t)ZPSE_LZ_SCREEN_TEXT_BYTES
-                 ? n
-                 : (uint32_t)ZPSE_LZ_SCREEN_TEXT_BYTES;
-    }
-#endif
     /* LZ4 writes one stream per block at every level, so the screen must not
      * vary with the level either: a deeper level that accepts a block the
      * balanced one refused would write a larger block and invert the ladder. */
@@ -3178,18 +3069,6 @@ static int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
     uint32_t sn = n < (uint32_t)ZPSE_LZ_SCREEN_BYTES
                       ? n
                       : (uint32_t)ZPSE_LZ_SCREEN_BYTES;
-#if ZPSE_LZ_SCREEN_TEXT_GATE
-    /* Gated experiment (ZPSE_LZ_SCREEN_TEXT_GATE): the 4 KiB sample on text
-     * only. e->ascii_gate is set before the LZ screens run; the n >= MAX test
-     * keeps this to full blocks, so the page branch below (short blocks) and
-     * the ordinary corpus are untouched. With the flag off this whole arm is
-     * compiled out and the sample is exactly as before. */
-    if (e->ascii_gate != 0u && n >= 65536u /* full-block heuristic, pinned to the published 64 KiB size */) {
-        sn = n < (uint32_t)ZPSE_LZ_SCREEN_TEXT_BYTES
-                 ? n
-                 : (uint32_t)ZPSE_LZ_SCREEN_TEXT_BYTES;
-    }
-#endif
     /* LZ4 writes one stream per block at every level, so the screen must not
      * vary with the level either: a deeper level that accepts a block the
      * balanced one refused would write a larger block and invert the ladder. */
@@ -3307,18 +3186,6 @@ static void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total)
                           raw_len));
 }
 
-/* The block size from which the block layer hands the encoder's spare 64 KiB
- * staging region to the LZ4 pass instead of the 16 KiB e->lz. Historically
- * this was the floor at which a wider caller-supplied hash table paid for
- * itself in the old match finders (the measurements are in docs/HISTORY.md);
- * src/lz4block.c now owns its own match search and ignores the table pointer,
- * so the knob is retained only for the ladder's sizing and the screens.
- *
- * The region is free at every point this is used: it is the trials' transform
- * staging, and the LZ4 pass runs after the last trial. */
-#ifndef ZPSE_LZ_TABLE_BIG_MIN
-#define ZPSE_LZ_TABLE_BIG_MIN 16384u
-#endif
 /* The final LZ4 block: the canonical ZPSE_B_LZ form, with the same header,
  * 'is_last' and CRC handling as zpse_block_try_lz. It is the second LZ
  * decision point -- priced after the LZ+tile stage -- not a second codec. */
@@ -3381,15 +3248,11 @@ static int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     return ZPSE_OK;
 }
 
-/* The match-finder candidate: the one canonical LZ4 form. The table, hash
- * width and lazy-window arguments are kept in the signature for the call
- * sites, which price the second decision point with them; src/lz4block.c
- * ignores them because LZ4 owns the match search. */
+/* The match-finder candidate: the one canonical LZ4 form. */
 static int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                              uint32_t in_crc, int is_last, uint32_t seq,
-                             uint8_t *dst, uint32_t cap, void *tab,
-                             uint32_t hb, uint32_t lazy_max,
-                             uint32_t *total_out, uint32_t *cmds_out)
+                             uint8_t *dst, uint32_t cap, uint32_t *total_out,
+                             uint32_t *cmds_out)
 {
     ZpseBlockHeader h;
     uint8_t flags;
@@ -3402,9 +3265,6 @@ static int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     if (cap <= (uint32_t)ZPSE_BLOCK_HEADER_SIZE + ZPSE_LZ_MIN_PAYLOAD) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    (void)tab;
-    (void)hb;
-    (void)lazy_max;
     payload = zpse_block_lz_encode(e, in, n, dst, cap);
     if (payload == 0u) {
         return ZPSE_OUTPUT_OVERFLOW;
@@ -5372,7 +5232,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                                  ZPSE_LZ_MAX_MATCH);
 
         if (e->lz != 0 && atotal > lz_floor &&
-            zpse_block_lz_level(lz_speed, e->ascii_gate)) {
+            zpse_block_lz_level(lz_speed)) {
             uint32_t lz_total = 0u;
             uint32_t lz_cap = blk_budget(n, ZPSE_E_SZ_CAND);
             uint32_t win = atotal / (uint32_t)ZPSE_LZ_MIN_WIN_DIV + 1u;
@@ -5429,10 +5289,8 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 #endif
                     /* The finder writes e->best and a gated block never
                      * runs the sweep, so e->cand is free for its table. */
-                    rc = zpse_block_try_lz(
-                        e, in, n, in_crc, is_last, seq, e->best, lz_cap,
-                        e->cand, 15u, (uint32_t)ZPSE_BLOCK_SHORT_MAX,
-                        &lz_total, 0);
+                    rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq,
+                                           e->best, lz_cap, &lz_total, 0);
 #if defined(ZPSE_BLOCK_STATS)
                     zpse_block_lz_passes++;
                     zpse_block_lz_pass_cycles += blk_rdtsc() - t_cyc;
@@ -5594,8 +5452,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * input) rather than the absolute "no case grows" it used to. */
     if (!direct_out && !lz_done && e->lz != 0 && ncand > 0 &&
         n >= 65536u /* full-block heuristic, pinned to the published 64 KiB size */ &&
-        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK,
-                            e->ascii_gate) &&
+        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
         zpse_block_lz_screen(e, in, n, tids[0], scounts[0],
                              meta_lens[0] > 0 ? meta_bufs[0] : in,
                              meta_lens[0],
@@ -5609,16 +5466,14 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             uint64_t t_cyc = blk_rdtsc();
 
             lrc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                    blk_budget(n, ZPSE_E_SZ_CAND), e->best, 15u,
-                                    (uint32_t)ZPSE_BLOCK_SHORT_MAX,
-                                    &lz_total, 0);
+                                    blk_budget(n, ZPSE_E_SZ_CAND), &lz_total,
+                                    0);
             zpse_block_lz_passes++;
             zpse_block_lz_pass_cycles += blk_rdtsc() - t_cyc;
         }
 #else
         lrc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                blk_budget(n, ZPSE_E_SZ_CAND), e->best, 15u,
-                                (uint32_t)ZPSE_BLOCK_SHORT_MAX, &lz_total, 0);
+                                blk_budget(n, ZPSE_E_SZ_CAND), &lz_total, 0);
 #endif
 
         /* ...and only when the block is not one the tiles own outright.
@@ -5924,14 +5779,12 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * A level that takes it can never write a block larger than the same
      * level without it, and a block it wins is a copy loop to decode instead
      * of a tile reconstruction. Which levels run the match finder at all is
-     * zpse_block_lz_level (MAX and the default level price every block, the
-     * two cheap levels only the blocks the ASCII gate convicted of being
-     * text), and what they will trade for it is the level's acceleration
+     * zpse_block_lz_level (BALANCED and deeper price every block), and what
+     * they will trade for it is the level's acceleration
      * factor (see ZPSE_LZ_ACCEL_*): the match finder is a full pass over the
      * block, so it is the most expensive candidate in the sweep. */
     if (!lz_done &&
-        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK,
-                            e->ascii_gate) &&
+        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
         e->lz != 0) {
         /* Exact floor first: one command codes at most 259 bytes, so an
          * LZ payload can never be smaller than its 12-byte header plus one
@@ -5977,27 +5830,8 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                     lz_cap = best_total - win;
                 }
             }
-            /* The table is the small one at a page and the 64 KiB staging
-             * region from 16 KiB up: the trials have all finished, and the
-             * lazy pass below writes to tstage itself, so it keeps e->lz.
-             * See ZPSE_LZ_TABLE_BIG_MIN. */
-            {
-                void *ltab = e->lz;
-                uint32_t lhb = (uint32_t)ZPSE_LZ_HASH_BITS;
-
-                if (n >= (uint32_t)ZPSE_LZ_TABLE_BIG_MIN) {
-                    ltab = e->tstage;
-                    lhb = 15u;
-                }
-                rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                       lz_cap, ltab, lhb,
-                                       (uint32_t)ZPSE_BLOCK_SHORT_MAX,
-                                       &lz_total, 0);
-            }
-            /* The lazy window is gone with the old finder. LZ4 owns the match
-             * search and zpse_block_try_lz ignores its table/hash/lazy-window
-             * arguments, so the second pass used to re-encode the same bytes
-             * and could never produce a strictly smaller stream. */
+            rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
+                                   lz_cap, &lz_total, 0);
             /* Smaller is not enough: an LZ4 stream and a tile stream decode
              * at speeds that have nothing to do with their ratio, so the win
              * also has to be big enough to pay for the decode it gives up and
@@ -6052,8 +5886,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * changes nothing also spends. The body it compresses is already a tile
      * stream, so the finder is fast on it and there is no pass to save. */
     if (!direct_out && have_best && e->lz != 0 &&
-        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK,
-                            e->ascii_gate) &&
+        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
         best_total > (uint32_t)(ZPSE_BLOCK_HEADER_SIZE + 4u + 64u) &&
         best_total <= blk_budget(n, ZPSE_E_SZ_TSTAGE)) {
         ZpseBlockHeader wh;
