@@ -296,7 +296,7 @@ elif [ "$fail" -eq 0 ]; then
     elif ! "$cli_mt" c -t 2 -l 6 -b 4096 -x "$ascii_in" "$mt_frame"; then
         echo "CLI FAILURE: multi-threaded compress (c -t 2 -l 6 -b 4096 -x)"
         fail=1
-    elif ! same "$st_frame" "$mt_frame"; then
+    elif ! cmp -s "$st_frame" "$mt_frame"; then
         echo "CLI FAILURE: frame mismatch (1 worker vs 2 workers)"
         fail=1
     elif ! "$cli_mt" d -t 2 "$mt_frame" "$mt_out"; then
