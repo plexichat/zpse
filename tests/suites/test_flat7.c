@@ -11,31 +11,14 @@
  * round-trip across the size boundaries, the frame recogniser and header
  * validator, the decoder's no-write-on-reject guarantee, parity between the
  * two ASCII unpackers, and a real all-ASCII file. Every buffer is static and
- * every case is deterministic, so a failure names the exact n / field.
- *
- * The format lands in parallel with this suite, so every call is guarded on
- * the public header being present. Without it the suite still builds and
- * reports SKIPPED, which keeps the runner green during development. */
+ * every case is deterministic, so a failure names the exact n / field. */
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "zpse/zpse.h"
-#include "zpse/tile.h"
-
-#if defined(__has_include)
-#if __has_include("zpse/flat7.h")
-#define ZPSE_TEST_HAVE_FLAT7 1
 #include "zpse/flat7.h"
-#endif
-#endif
-/* Include guard fallback for builds where flat7.h is pulled in by the
- * umbrella header but is not findable as a separate include. */
-#if !defined(ZPSE_TEST_HAVE_FLAT7) && defined(ZPSE_FLAT7_H)
-#define ZPSE_TEST_HAVE_FLAT7 1
-#endif
-
-#ifdef ZPSE_TEST_HAVE_FLAT7
+#include "zpse/tile.h"
 
 #define F7_HDR   40u
 #define F7_MAX_N (1u << 20)
@@ -275,9 +258,7 @@ static void test_decode_no_write(void)
     f7_frame[36] = keep;
 }
 
-/* 6. The streaming unpacker and the tile unpacker must agree bit for bit.
- *    Guarded on the stream helper landing alongside the format. */
-#ifdef ZPSE_HAVE_ASCII_STREAM
+/* 6. The streaming unpacker and the tile unpacker must agree bit for bit. */
 static void test_unpack_parity(void)
 {
     static const uint16_t nts[] = { 1u, 7u, 8u, 15u, 16u, 17u, 255u,
@@ -305,7 +286,6 @@ static void test_unpack_parity(void)
               "ascii unpack parity nt=%u", (unsigned)nt);
     }
 }
-#endif
 
 /* 7. The entropy gate: high-entropy printable ASCII is eligible, but a
  *    repetitive ASCII stream is not (the LZ finder would beat the fixed
@@ -382,9 +362,8 @@ static void test_refusal_guards(void)
     CHECK(rc == ZPSE_UNSUPPORTED_FEATURE,
           "seek_frame on FLAT7: %s", zpse_status_name(rc));
 
-    /* The parallel decoder is declared by the umbrella header and its FLAT7
-     * guard runs before any worker setup, so no MT build is required. */
-#if defined(ZPSE_PARALLEL_H)
+    /* The parallel decoder's FLAT7 guard runs before any worker setup, so no
+     * MT build is required. */
     {
         size_t got = 0;
         void *const arenas[1] = { f7_da };
@@ -394,9 +373,6 @@ static void test_refusal_guards(void)
         CHECK(rc == ZPSE_UNSUPPORTED_FEATURE,
               "decompress_frame_parallel on FLAT7: %s", zpse_status_name(rc));
     }
-#else
-    printf("FLAT7: parallel decode API unavailable, skipping parallel guard\n");
-#endif
 }
 
 /* 10. The indexed frame API never routes ASCII through FLAT7: the magic stays
@@ -429,19 +405,14 @@ static void test_indexed_not_flat7(void)
           zpse_status_name(rc), (unsigned long)got);
 }
 
-#endif /* ZPSE_TEST_HAVE_FLAT7 */
-
 int main(void)
 {
-#ifdef ZPSE_TEST_HAVE_FLAT7
     test_roundtrip();
     test_should_reject();
     test_is_frame();
     test_header_check();
     test_decode_no_write();
-#ifdef ZPSE_HAVE_ASCII_STREAM
     test_unpack_parity();
-#endif
     test_entropy_gate();
     test_webster();
     test_refusal_guards();
@@ -450,8 +421,4 @@ int main(void)
     printf("FLAT7: checks=%d fails=%d %s\n", checks, fails,
            fails == 0 ? "OK" : "FAIL");
     return fails == 0 ? 0 : 1;
-#else
-    printf("FLAT7: SKIPPED (no flat7.h)\n");
-    return 0;
-#endif
 }

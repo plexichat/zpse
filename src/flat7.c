@@ -12,11 +12,8 @@
  *   [36..40) u32 header_crc32c = zpse_crc32c(in[0..36))
  *   [40..]   payload: 7-bit packed, packed_len = n - n/8
  *
- * Encoding always uses the fused tile.c stream packer (via
- * zpse_flat7_encode -> zpse_flat7_encode_stream); decoding keeps a scalar
- * 7->8 fallback so this file remains self-contained when the integration
- * build does not define ZPSE_HAVE_ASCII_STREAM. Both unpackers are bit-
- * identical. */
+ * Encoding uses the fused tile.c stream packer (via zpse_flat7_encode ->
+ * zpse_flat7_encode_stream), and decoding uses the tile.c stream unpacker. */
 
 #include "zpse/flat7.h"
 
@@ -28,54 +25,11 @@
 #include "zpse/constants.h"
 #include "zpse/crc32c.h"
 #include "zpse/status.h"
-
-#ifdef ZPSE_HAVE_ASCII_STREAM
-#include "zpse/tile.h" /* zpse_ascii_pack_stream / unpacK_stream / ascii_scan */
-#endif
-
-/* The fused check+pack kernel lives in tile.c. Declared here too so this
- * translation unit stays independently compilable when tile.h is not on the
- * include chain (the unity build always pulls tile.h in first). */
-uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
-                                 int *all_ascii);
+#include "zpse/tile.h"
 
 /* Chunk size for the fused pass: a multiple of 8, so every chunk starts
  * 8-aligned and packs to exactly chunk - chunk/8 payload bytes. */
 #define FLAT7_STREAM_CHUNK 65536u
-
-/* ---- Constant fallbacks ------------------------------------------- *
- * The integration agent adds these to constants.h. Keeping local fallbacks
- * lets this translation unit compile on its own until that lands. */
-#ifndef ZPSE_FLAT7_MAGIC
-#define ZPSE_FLAT7_MAGIC        UINT32_C(0x31503746)
-#endif
-#ifndef ZPSE_FLAT7_VER_MAJOR
-#define ZPSE_FLAT7_VER_MAJOR    ((uint8_t)1)
-#endif
-#ifndef ZPSE_FLAT7_VER_MINOR
-#define ZPSE_FLAT7_VER_MINOR    ((uint8_t)0)
-#endif
-#ifndef ZPSE_FLAT7_REGION_ASCII7
-#define ZPSE_FLAT7_REGION_ASCII7 ((uint8_t)0)
-#endif
-#ifndef ZPSE_FLAT7_REGION_RAW
-#define ZPSE_FLAT7_REGION_RAW   ((uint8_t)1)
-#endif
-#ifndef ZPSE_FLAT7_MIN_SIZE
-#define ZPSE_FLAT7_MIN_SIZE     4096u
-#endif
-#ifndef ZPSE_FLAT7_BASE_SIZE
-#define ZPSE_FLAT7_BASE_SIZE    20u
-#endif
-#ifndef ZPSE_FLAT7_REGION_SIZE
-#define ZPSE_FLAT7_REGION_SIZE  16u
-#endif
-#ifndef ZPSE_FLAT7_CRC_SIZE
-#define ZPSE_FLAT7_CRC_SIZE     4u
-#endif
-#ifndef ZPSE_ENC_CHECKSUM
-#define ZPSE_ENC_CHECKSUM       (UINT32_C(1) << 0)
-#endif
 
 /* Derived offsets: base(20) + region(16) = region end / CRC offset(36);
  * + crc(4) = header size(40). */
@@ -89,92 +43,6 @@ uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
 #define FLAT7_R_OUTLEN          8u  /* u32 out_len                      */
 #define FLAT7_R_TYPE           12u  /* u8  region type                  */
 #define FLAT7_R_RESERVED       13u  /* u8[3] reserved                   */
-
-/* ---- Scalar 7->8 spread (exact tile.c:343-368 layout) ---------------- *
- * Encoding is always the fused tile.c packer now (zpse_flat7_encode
- * delegates to zpse_flat7_encode_stream); the 8->7 compact side is gone.
- * The scalar unpacker is the fallback for translation units built without
- * the ASCII stream kernels; the unity build uses those and has no use for it,
- * so keep the whole block out of that build (CI compiles with -Werror). */
-#ifndef ZPSE_HAVE_ASCII_STREAM
-
-static uint64_t flat7_spread8(uint64_t v)
-{
-    return (v & UINT64_C(0x000000000000007F)) |
-           ((v & UINT64_C(0x0000000000003F80)) << 1) |
-           ((v & UINT64_C(0x00000000001FC000)) << 2) |
-           ((v & UINT64_C(0x000000000FE00000)) << 3) |
-           ((v & UINT64_C(0x00000007F0000000)) << 4) |
-           ((v & UINT64_C(0x000003F800000000)) << 5) |
-           ((v & UINT64_C(0x0001FC0000000000)) << 6) |
-           ((v & UINT64_C(0x00FE000000000000)) << 7);
-}
-
-/* r bytes (r <= 8) as a 64-bit little-endian word, zero above byte r-1. */
-static uint64_t flat7_gather(const uint8_t *p, unsigned r)
-{
-    uint64_t w = 0u;
-    unsigned i;
-    for (i = 0; i < r; i++) {
-        w |= (uint64_t)p[i] << (8u * i);
-    }
-    return w;
-}
-
-/* Bytes a group of r (1..8) ASCII bytes packs to: ceil(7r/8). */
-static unsigned flat7_group_out(unsigned r)
-{
-    return (7u * r + 7u) >> 3;
-}
-
-static void flat7_unpack_scalar(const uint8_t *in, uint32_t in_len,
-                                uint8_t *out, uint32_t n)
-{
-    uint32_t groups = n >> 3;
-    uint32_t rest = n - groups * 8u;
-    uint32_t g;
-    uint32_t p = 0u;
-
-    for (g = 0; g < groups; g++) {
-        uint64_t v;
-        uint64_t w;
-
-        if (p + 8u <= in_len) {
-            memcpy(&v, in + p, sizeof v);
-            v &= UINT64_C(0x00FFFFFFFFFFFFFF);
-        } else {
-            v = flat7_gather(in + p, 7u);
-        }
-        w = flat7_spread8(v);
-        memcpy(out + (size_t)g * 8u, &w, sizeof w);
-        p += 7u;
-    }
-    if (rest != 0u) {
-        uint64_t v = flat7_gather(in + p, flat7_group_out(rest));
-        uint64_t w = flat7_spread8(v);
-        uint32_t k;
-
-        for (k = 0; k < rest; k++) {
-            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
-        }
-    }
-}
-
-#endif /* !ZPSE_HAVE_ASCII_STREAM */
-
-/* ---- Unpack dispatch ---------------------------------------------- *
- * Encode is the single fused stream path (see zpse_flat7_encode); only
- * decode keeps a scalar fallback for independently built translation units. */
-
-#ifdef ZPSE_HAVE_ASCII_STREAM
-static void flat7_unpack(const uint8_t *in, uint32_t packed_len,
-                         uint8_t *out, uint32_t n)
-{
-    zpse_ascii_unpack_stream(in, packed_len, out, n);
-}
-#else
-#define flat7_unpack flat7_unpack_scalar
-#endif
 
 /* ---- Redundancy gate: decline compressible all-ASCII input ----------- *
  * A whole-input ASCII file is not automatically a good FLAT7 file: the block
@@ -333,18 +201,9 @@ static int flat7_is_all_ascii(const uint8_t *in, size_t n)
     while (n != 0u) {
         uint32_t chunk = (n > (size_t)UINT32_MAX) ? UINT32_MAX : (uint32_t)n;
 
-#ifdef ZPSE_HAVE_ASCII_STREAM
         if (zpse_ascii_scan(in + off, chunk) == 0) {
             return 0;
         }
-#else
-        uint32_t i;
-        for (i = 0; i < chunk; i++) {
-            if (in[off + (size_t)i] >= 128u) {
-                return 0;
-            }
-        }
-#endif
         off += chunk;
         n -= chunk;
     }
@@ -680,7 +539,7 @@ int zpse_flat7_decode_ex(const uint8_t *in, size_t in_len, uint8_t *out,
             memcpy(out, in + payload_off, n);
         }
     } else {
-        flat7_unpack(in + payload_off, packed_len, out, (uint32_t)n);
+        zpse_ascii_unpack_stream(in + payload_off, packed_len, out, (uint32_t)n);
     }
 
     *out_len_out = n;

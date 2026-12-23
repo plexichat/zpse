@@ -214,9 +214,6 @@ uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
                                  int *all_ascii);
 void zpse_ascii_unpack_stream(const uint8_t *in, uint32_t in_len,
                               uint8_t *out, uint32_t out_n);
-/* Defined so a codec (FLAT7) can take the fast whole-stream path when it is
- * available without probing for the kernels itself. */
-#define ZPSE_HAVE_ASCII_STREAM 1
 
 /* Unpack one ASCII payload (exactly zpse_tile_ascii_len(nt) - 8 bytes)
  * into nt bytes. Exposed so a decoder walking a run of consecutive ASCII
