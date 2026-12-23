@@ -94,44 +94,6 @@ uint32_t zpse_text_encode_ascii(const uint8_t *in, uint32_t n, uint8_t *dst,
 #define ZPSE_LZ_TILE_DIV 32u
 #endif
 
-/* History-confident stop for the trial sweep: when the order-n predictor
- * chose the first trial AND its shape has won this many blocks in a row, the
- * sweep stops after that one trial instead of encoding the rest in full.
- *
- * The run length is the signal because the survivor set cannot provide one:
- * every survivor is already within 1/16 of the winner's price (that is what
- * kept it), so no ratio of prices can separate "the winner is clearly right"
- * from "the field is tied" -- measured, a price-ratio rule fired on zero
- * blocks of Silesia and wrote byte-identical streams to a build without it.
- * A shape that has been the winner for N consecutive 64 KiB blocks is a
- * different order of evidence: it says the file is in a homogeneous stretch,
- * which is the case the predictor exists for.
- *
- * 0 disables the rule (the sweep then always runs to its floor exits, which
- * are exact). */
-#ifndef ZPSE_HIST_STOP_STREAK
-#define ZPSE_HIST_STOP_STREAK 0u
-#endif
-
-/* Whether the previous block's winning shape may be moved to the front of the
- * trial list, once the set and every price-driven decision are final (see the
- * block in zpse_block_encode; it is a permutation of attempt order and nothing
- * else).
- *
- * Off by default, and now for a measured reason rather than a correctness one.
- * While the hint was promoted to `pick` it also fed the flat-block cap and the
- * tied-field cut, so a block encoded after different neighbours could come out
- * a few bytes different -- the same 20 MB at level 6 packed to 15,098,769
- * bytes on one worker and 15,101,233 on four -- and dropping it recovered
- * 0.016% of the corpus (104,050,674 against 104,066,700 on 202 MiB). Moved
- * behind those decisions it is byte-identical to the canonical order on the
- * whole 202 MiB corpus at levels 6 and 9, and the speed it buys is inside the
- * noise of this host: 437.3 ms against 441.0 ms per 103 MB, best-of-three,
- * single core, so there is nothing left to recover by turning it on. */
-#ifndef ZPSE_HIST_REORDER
-#define ZPSE_HIST_REORDER 0u
-#endif
-
 /* Block envelope codec.
  * No allocation; staging uses caller arenas. Helpers static. */
 
@@ -3509,45 +3471,6 @@ static uint32_t zpse_block_ascii_total(uint32_t n)
     return total;
 }
 
-/* Remember which tile shape won, so the next block of this context can try
- * it first. Only tile forms are remembered: RAW, the LZ4 forms and HUF say
- * nothing about which transform the data wants, and a predictor that carried
- * them back would spend its next first trial re-learning that.
- *
- * The same call scores the run: a block whose winner is the shape the
- * previous block's winner had extends the stretch, anything else ends it.
- * That run length is what the history-confident stop reads.
- *
- * The three fields arrive directly from the writer, which already holds them:
- * re-parsing here meant a full zpse_block_header_parse -- a 28-byte CRC32-C
- * over the long form plus a dozen field checks -- on a header this encoder
- * just serialized and knows is valid. The decode side dropped its analogous
- * second CRC pass for the same reason (see the note in zpse_block_decode);
- * the encode side paid it once per block to read three bytes it can be handed.
- * (seq is not a history input, so it is not passed.) */
-static void zpse_block_hist_set(ZpseEncoder *e, uint8_t block_flags,
-                                uint8_t transform_id, uint8_t segment_count)
-{
-    if ((block_flags &
-         (uint8_t)(ZPSE_B_RAW | ZPSE_B_LZ | ZPSE_B_LZ_TILE |
-                   ZPSE_B_HUF)) != 0u) {
-        e->hist_valid = 0u;
-        e->hist_streak = 0u;
-        return;
-    }
-    if (e->hist_valid != 0u && e->hist_tid == transform_id &&
-        e->hist_sc == segment_count) {
-        if (e->hist_streak != 255u) {
-            e->hist_streak++;
-        }
-    } else {
-        e->hist_streak = 0u;
-    }
-    e->hist_tid = transform_id;
-    e->hist_sc = segment_count;
-    e->hist_valid = 1u;
-}
-
 /* ---- Why there is no pre-sweep raw test -------------------------- *
  * A block that is going out raw still pays ten window prices and a trial to
  * find that out, and the page corpora make that look like the biggest single
@@ -3594,8 +3517,6 @@ static int zpse_block_write_raw(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     zpse_block_header_serialize(out, &h);
     memcpy(out + ZPSE_BLOCK_HEADER_SIZE, in, n);
     total = zpse_block_shrink_page(out, n, total);
-    /* RAW envelope: flags carries ZPSE_B_RAW, so the predictor invalidates. */
-    zpse_block_hist_set(e, flags, 0u, 1u);
 #if defined(ZPSE_BLOCK_STATS)
     /* The RAW fallback won, but it is not a transform win: the sweep found
      * nothing that paid, and the block went out raw. */
@@ -3608,7 +3529,7 @@ static int zpse_block_write_raw(ZpseEncoder *e, const uint8_t *in, uint32_t n,
  * only path a constant page takes. No checksum flag: the short header has
  * nowhere to carry a payload CRC, so callers that asked for one never reach
  * this writer (zpse_block_encode leaves them on the long-header path). */
-static int zpse_block_write_token(ZpseEncoder *e, const uint8_t *in,
+static int zpse_block_write_token(const uint8_t *in,
                                   uint32_t n, uint32_t seq, int is_last,
                                   uint8_t *out, uint32_t out_cap)
 {
@@ -3628,9 +3549,6 @@ static int zpse_block_write_token(ZpseEncoder *e, const uint8_t *in,
     zpse_store_u32le(out + 10, seq);
     zpse_store_u16le(out + 14,
                      (uint16_t)(zpse_crc32c(out, 14) & UINT32_C(0xFFFF)));
-    /* Token flags carry ZPSE_B_RAW: the predictor invalidates. tid is the
-     * fill byte (in[0]) and the token's segment count is fixed at 1. */
-    zpse_block_hist_set(e, flags, in[0], 1u);
     return (int)ZPSE_BLOCK_HEADER_SIZE_SHORT;
 }
 
@@ -3792,7 +3710,7 @@ static uint32_t zpse_flat_build_sublane(const uint8_t *in, uint32_t n,
 /* The one page path. A checksum request never reaches here: the 16-byte
  * FLAT/token headers have no field for a payload CRC, so those callers stay
  * on the long-header path in zpse_block_encode. */
-static int zpse_block_write_flat(ZpseEncoder *e, const uint8_t *in, uint32_t n,
+static int zpse_block_write_flat(const uint8_t *in, uint32_t n,
                                  uint32_t seq, int is_last,
                                  uint8_t *out, uint32_t out_cap)
 {
@@ -3822,7 +3740,7 @@ static int zpse_block_write_flat(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     cls = zpse_page_classify(in, n, &pi);
     if ((cls == (int)ZPSE_PAGE_ZERO || cls == (int)ZPSE_PAGE_ONE_VALUE) &&
         zpse_segment_plane_is_const(in, n)) {
-        return zpse_block_write_token(e, in, n, seq, is_last, out, out_cap);
+        return zpse_block_write_token(in, n, seq, is_last, out, out_cap);
     }
     if (cls == (int)ZPSE_PAGE_LOW_ALPHA && pi.nalpha != 0u) {
         uint32_t p;
@@ -3882,9 +3800,6 @@ static int zpse_block_write_flat(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     h.transform_meta_size = param;
     h.block_sequence_number = seq;
     zpse_block_header_serialize_flat(out, &h);
-    /* FLAT flags carry no RAW/LZ form bit, so the predictor records the
-     * codec as the transform with a single segment (what parse_flat read). */
-    zpse_block_hist_set(e, h.block_flags, h.transform_id, 1u);
     return (int)total;
 }
 
@@ -3893,7 +3808,7 @@ static int zpse_block_write_flat(ZpseEncoder *e, const uint8_t *in, uint32_t n,
  * or 0 to decline (the ladder keeps the block). The caller stages the result
  * in e->cand and copies it to the winner buffer, so `out` here is scratch,
  * not necessarily the caller's output buffer. */
-static uint32_t zpse_block_write_text(ZpseEncoder *e, const uint8_t *in,
+static uint32_t zpse_block_write_text(const uint8_t *in,
                                       uint32_t n, uint32_t seq, int is_last,
                                       uint8_t *out, uint32_t out_cap,
                                       uint32_t plen)
@@ -3953,9 +3868,6 @@ static uint32_t zpse_block_write_text(ZpseEncoder *e, const uint8_t *in,
      * payload, so it is no substitute -- but it is also why dropping this
      * redundant round-trip cannot change a single output byte. The parity
      * suite (def/scalar/swap identical digests) guards the SIMD pack kernels. */
-    /* TEXT flags carry no RAW/LZ form bit; its parse reports transform 0 and
-     * one segment, which is what the predictor records. */
-    zpse_block_hist_set(e, h.block_flags, 0u, 1u);
     return total;
 }
 
@@ -3977,14 +3889,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     int fails = 0;
     int sample;
     int sample_flat = 0;
-#if ZPSE_HIST_STOP_STREAK > 0u
-    /* The order-n predictor picked the trial order (the history match won the
-     * 1/16 band against the probe's own winner). Read by the confident-stop
-     * rule in the trial loop; the value is only meaningful once that
-     * predictor block has run. Guarded like its only reader, so a build with
-     * the rule off does not carry a set-but-unused variable. */
-    int hist_first = 0;
-#endif
     int oi;
     int rc;
 
@@ -4019,8 +3923,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
              * (and any later wrap) reads the payload. */
             zpse_block_lz_finish_count(out, f_total);
             f_total = zpse_block_shrink_page(out, n, f_total);
-            /* The writer's header carries ZPSE_B_LZ: invalidate. */
-            zpse_block_hist_set(e, ZPSE_B_LZ, 0u, 1u);
             return (int)f_total;
         }
         if (lrc != ZPSE_OK && lrc != ZPSE_OUTPUT_OVERFLOW) {
@@ -4046,8 +3948,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             zpse_block_header_serialize(out, &h);
             memcpy(out + ZPSE_BLOCK_HEADER_SIZE, in, n);
             rtotal = zpse_block_shrink_page(out, n, rtotal);
-            /* RAW fallback: flags carries ZPSE_B_RAW, so invalidate. */
-            zpse_block_hist_set(e, flags, 0u, 1u);
             return (int)rtotal;
         }
     }
@@ -4062,7 +3962,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * the ladder. None of the old page-option bits affects FLAT. */
     if (n <= (uint32_t)ZPSE_BLOCK_SHORT_MAX &&
         (e->enc_flags & ZPSE_ENC_CHECKSUM) == 0u) {
-        int frc = zpse_block_write_flat(e, in, n, seq, is_last, out, out_cap);
+        int frc = zpse_block_write_flat(in, n, seq, is_last, out, out_cap);
 
         if (frc != 0) {
             return frc;
@@ -4353,20 +4253,11 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * price while its identity trial still cannot reach the floor either.
      * With no prices there is no break and the trial loop walks the whole
      * survivor list; with them, the probe's first candidate settles it. */
-#ifndef ZPSE_KEEP_EXACT_SWEEP
     /* ---- Decide from a sample, then encode once ---------------- *
-     * DEFAULT; build with -DZPSE_KEEP_EXACT_SWEEP for the old sweep, which
-     * encodes every survivor in full and keeps the smallest stream. A
-     * trial is a classify, a mode search and a pack of every tile, so the
-     * candidates the prescreen cannot separate -- a 4-bit alphabet, a
-     * nibble-packed record, a text block, where all of them miss about as
-     * often as each other -- cost a whole block encode each for a
-     * difference of a few bytes.
-     *
-     * This prices every survivor exactly instead: the same classify, mode
-     * search and pack on ZPSE_DECIDE_TILES tiles spread over the block,
-     * folded up to the block's tile count. The winner is then encoded
-     * once. Measured 1.65-2.07x on the lowentropy row of the bench (949k ->
+     * The sweep prices every survivor exactly: the same classify, mode search
+     * and pack on ZPSE_DECIDE_TILES tiles spread over the block, folded up to
+     * the block's tile count. The winner is then encoded once. Measured
+     * 1.65-2.07x on the lowentropy row of the bench (949k ->
      * 575k-510k cycles per 64 KiB block) and byte-identical on all 768 cases
      * of tests/clen_corpus.c, INCLUDING their CRC32-Cs.
      *
@@ -5096,77 +4987,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                 ncand = (int)cap;
             }
         }
-        /* ---- Order-n first trial: the block's own history -------------- *
-         * A file is not 3234 independent blocks: they come from one source,
-         * and the transform that won the last one usually wins the next. The
-         * sweep's own first choice is a 16 KiB price, and measurement on
-         * Silesia at the default level says that choice is wrong on a quarter
-         * of blocks -- when it is wrong it is wrong by 17.5 KB a block, which
-         * is what the later trials are for. So when the price cannot separate
-         * the previous block's shape from this block's winner (within 1/16),
-         * the previous winner is attempted first: the price has no information
-         * there and the history has some.
-         *
-         * It is applied HERE -- after the set is decided and after every
-         * decision that reads a price -- and that is the whole point.
-         * Promoting the hint to `pick`, which is where this used to live, let
-         * a candidate 1/16 worse by price decide how many trials the block
-         * got, because `pick` feeds the flat-block cap and the tied-field cut.
-         * The same bytes encoded after different neighbours then came out a
-         * few bytes different -- 15,098,769 on one worker against 15,101,233
-         * on four for the same 20 MB -- so the worker count was choosing the
-         * stream, and turning the hint off cost 0.016% of the corpus
-         * (104,050,674 against 104,066,700 on 202 MiB). Here the caps, the cut
-         * and the winner are all the price's and the hint only changes which
-         * survivor is ATTEMPTED first. ncand is untouched, every survivor is
-         * still priced and encoded, the price and floor move with the slot,
-         * and the tie-break still uses the original list index in idx[], so
-         * the block is the same with the hint on and off (test_sizes holds the
-         * size, the parity suite the bytes). */
-        if (ZPSE_HIST_REORDER != 0u && e->hist_valid != 0u && ncand > 1) {
-            int h = -1;
-            int hi;
-
-            for (hi = 1; hi < ncand; hi++) {
-                if (tids[hi] == e->hist_tid && scounts[hi] == e->hist_sc) {
-                    h = hi;
-                    break;
-                }
-            }
-            if (h > 0 && ex[h] != UINT32_MAX && ex[0] != UINT32_MAX &&
-                ex[h] <= ex[0] + (ex[0] >> 4)) {
-                uint8_t  st = tids[0],  ss = scounts[0],  si = idx[0];
-                uint16_t sl = meta_lens[0];
-                uint32_t sx = ex[0];
-                uint8_t  sb[ZPSE_MAX_CAND_META];
-                unsigned m;
-
-                for (m = 0; m < ZPSE_MAX_CAND_META; m++) {
-                    sb[m] = meta_bufs[0][m];
-                }
-                tids[0] = tids[h];
-                scounts[0] = scounts[h];
-                idx[0] = idx[h];
-                meta_lens[0] = meta_lens[h];
-                ex[0] = ex[h];
-                for (m = 0; m < ZPSE_MAX_CAND_META; m++) {
-                    meta_bufs[0][m] = meta_bufs[h][m];
-                }
-                tids[h] = st;
-                scounts[h] = ss;
-                idx[h] = si;
-                meta_lens[h] = sl;
-                ex[h] = sx;
-                for (m = 0; m < ZPSE_MAX_CAND_META; m++) {
-                    meta_bufs[h][m] = sb[m];
-                }
-#if ZPSE_HIST_STOP_STREAK > 0u
-                hist_first = 1;
-#endif
-            }
-        }
     }
-#endif /* !ZPSE_KEEP_EXACT_SWEEP */
 
     /* Full block encodes actually spent. The flat-block cap below counts
      * SLOTS, and a slot can be skipped (its floor cannot beat the winner)
@@ -5265,7 +5086,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             if (text_eligible && !lz_screen_win &&
                 text_total + atotal / 32u + 1u <= atotal &&
                 text_total <= out_cap) {
-                uint32_t tt = zpse_block_write_text(e, in, n, seq, is_last,
+                uint32_t tt = zpse_block_write_text(in, n, seq, is_last,
                                                     out, out_cap,
                                                     text_total - 16u);
 
@@ -5330,8 +5151,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 #endif
                         memcpy(out, e->best, lz_total);
                         lz_total = zpse_block_shrink_page(out, n, lz_total);
-                        /* try_lz's stream carries ZPSE_B_LZ: invalidate. */
-                        zpse_block_hist_set(e, ZPSE_B_LZ, 0u, 1u);
                         return (int)lz_total;
                     }
                     /* The stream is already in e->best, which is where the
@@ -5487,8 +5306,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             zpse_block_lz_wins(n, e->cand, lz_total, 0, 0u)) {
             memcpy(out, e->cand, lz_total);
             lz_total = zpse_block_shrink_page(out, n, lz_total);
-            /* try_lz's stream carries ZPSE_B_LZ: invalidate. */
-            zpse_block_hist_set(e, ZPSE_B_LZ, 0u, 1u);
 #if defined(ZPSE_BLOCK_STATS)
             zpse_block_finder_first++;
 #endif
@@ -5657,51 +5474,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             (cap_row->tie_field != 0u || ZPSE_TRIAL_CAP_TIEFREE != 0) &&
             ntried >= ZPSE_TRIAL_CAP_FULL &&
             n >= 65536u /* full-block heuristic, pinned to the published 64 KiB size */) {
-            int clear = 1;
-            int oj;
-
-            for (oj = oi + 1; oj < ncand; oj++) {
-                if ((uint32_t)idx[oj] < best_idx) {
-                    clear = 0;
-                    break;
-                }
-            }
-            if (clear) {
-                break;
-            }
-        }
-#endif
-#if ZPSE_HIST_STOP_STREAK > 0u
-        /* ---- History-confident stop -------------------------------- *
-         * The user-facing shape of this rule: over a 200 MB file the encoder
-         * knows what it is encoding, so when it is sure of the first trial it
-         * should not spend three more full block encodes discovering that it
-         * was right.
-         *
-         * "Sure" is a run, not a margin. The price model cannot supply one --
-         * every survivor is already within 1/16 of the winner's price, since
-         * that is what kept it -- so the only independent evidence left is
-         * the file's own history: the shape that wins has been winning, block
-         * after block, for ZPSE_HIST_STOP_STREAK blocks running. At 64 KiB a
-         * block, an 8-block run is half a megabyte of one shape, which on a
-         * 200 MB file is 1/400th of the input: a stretch the encoder has no
-         * reason to keep re-deciding.
-         *
-         * The predictor has to have chosen the trial too (hist_first), because
-         * the run itself says nothing about whether the PRICE would have found
-         * the same shape -- and it is the predictor, not the run, that decided
-         * what to try first.
-         *
-         * This is a size trade and not a bug: the winner is still the smallest
-         * the sweep tried, the block it would have found is at most as good as
-         * the field the price left tied, and tests/suites/test_sizes.c fails
-         * any case that grows. A candidate EARLIER in the list than the winner
-         * can still tie it on list order, so one in the remaining field
-         * cancels the stop outright. */
-        if (hist_first && have_best && !direct_out && ntried == 1 &&
-            e->hist_streak >= (uint8_t)ZPSE_HIST_STOP_STREAK &&
-            tids[0] != 0u &&
-            best_total + 1u < (uint32_t)ZPSE_BLOCK_HEADER_SIZE + n) {
             int clear = 1;
             int oj;
 
@@ -6108,7 +5880,7 @@ lz_final_done:
         /* TEXT is already short. Compare against the final page size. */
         text_total + (n <= ZPSE_BLOCK_SHORT_MAX ? 16u : 0u) < best_total &&
         text_total <= out_cap) {
-        uint32_t tt = zpse_block_write_text(e, in, n, seq, is_last,
+        uint32_t tt = zpse_block_write_text(in, n, seq, is_last,
                                             e->cand,
                                             blk_budget(n, ZPSE_E_SZ_CAND),
                                             text_total - 16u);
@@ -6146,22 +5918,6 @@ lz_final_done:
      * usual "parse fails, leave it alone" guard does not apply here. */
     best_total = text_won ? best_total
                           : zpse_block_shrink_page(out, n, best_total);
-    /* The writer already recorded the TEXT block's history from the staging
-     * copy; a second call here would count one block twice in hist_streak.
-     *
-     * The winner's three history fields are read straight out of the final
-     * header: LONG keeps them at [3]/[12]/[13], SHORT at [2]/[3]/[4]. This is
-     * the one site where they are not in a local -- the LZ_TILE / HUF
-     * stages can rewrite the flags after the trial that won -- so read the
-     * three bytes (no CRC, no validation) rather than the full header parse
-     * the old hist_set ran over this same just-serialized header. */
-    if (!text_won) {
-        if (zpse_load_u16le(out) == (uint16_t)ZPSE_BLOCK_SYNC) {
-            zpse_block_hist_set(e, out[3], out[12], out[13]);
-        } else {
-            zpse_block_hist_set(e, out[2], out[3], out[4]);
-        }
-    }
 #if defined(ZPSE_BLOCK_STATS)
     {
         /* The winner's transform id: the candidate that carried best_total.

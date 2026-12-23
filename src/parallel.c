@@ -162,13 +162,8 @@ static void zpse_mt_fail(ZpseMtJob *j, int rc)
 }
 
 /* Worker w owns blocks w, w + workers, w + 2*workers, ... in that order --
- * the same static assignment the streamed encode uses. It has to be static:
- * with a shared claim counter the block -> worker pairing is decided by
- * timing, so the per-worker encoder history follows a timing-dependent
- * sequence -- and a history-confident stop (ZPSE_HIST_STOP_STREAK > 0) would
- * then let that timing change the bytes. Here a worker's blocks and their
- * order are fixed, and a block is a pure function of its own bytes at the
- * current defaults, so the frame is the same at every worker count. */
+ * the same static assignment the streamed encode uses. A block is a pure
+ * function of its own bytes, so the frame is the same at every worker count. */
 static void zpse_mt_worker(ZpseMtJob *j, void *arena, unsigned w)
 {
     ZpseEncoder enc;

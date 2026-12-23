@@ -26,10 +26,6 @@ static void zpse_encoder_reset(ZpseEncoder *e)
     e->flat_paid = 0u;
     e->const_plane = 0;
     e->ascii_gate = 0u;
-    e->hist_tid = 0u;
-    e->hist_sc = 0u;
-    e->hist_valid = 0u;
-    e->hist_streak = 0u;
 }
 
 int zpse_decoder_init(ZpseDecoder *d, void *arena_mem, size_t arena_len)
