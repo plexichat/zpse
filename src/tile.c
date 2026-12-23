@@ -1868,8 +1868,9 @@ static ZPSE_TILE_AVX2P uint16_t tile_dense_bk_avx2(
  * before the tile, because `seg_base[d - s]` is a plain `a[p - s]` that
  * reads them for p < s. That is why the caller only takes this path when
  * seg_pos >= 16: it makes the scalar `d < s` fallback to `init`
- * unreachable. This function therefore requires a == seg_base + seg_pos,
- * which is how zpse_segment_encode calls it (and the only caller). */
+ * unreachable. The caller therefore guarantees
+ * actual == seg_base + seg_pos, which is how zpse_segment_encode calls it
+ * (and the only caller). */
 static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                                               const uint8_t *actual,
                                               uint16_t nt,
@@ -4001,10 +4002,10 @@ static ZPSE_TILE_AVX2 uint16_t tile_stride_recon_wide(
  * ascending.
  *
  * For s == 1 there is one chain and no interleaving to be had; the chain
- * lives in `prev` and the loop stays as it was. Positions below the stride
- * read the segment's earlier bytes (or the initial literal at the very
- * start of the segment) exactly as before. Returns the number of residual
- * units consumed (compared against k by the caller). */
+ * lives in a local variable and the loop stays as it was. Positions below
+ * the stride read the segment's earlier bytes (or the initial literal at
+ * the very start of the segment) exactly as before. Returns the number of
+ * residual units consumed (compared against k by the caller). */
 static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
                                          const uint8_t *seg_base,
                                          uint32_t seg_pos, uint8_t init,
@@ -4015,7 +4016,6 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
 {
     uint32_t j = 0u;
     uint32_t p = 0u;
-    uint8_t prev = 0u;
     uint32_t head = (s < (uint32_t)nt) ? s : (uint32_t)nt;
     /* This loop reads a mask bit per position while storing that position's
      * byte through `out`, which is a uint8_t*, so the compiler has to treat
@@ -4046,15 +4046,16 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
 #endif
 
     /* One position `PP`: take its prediction, invert the residual if the
-     * mask marks the position, store, and leave the result as the front of
-     * the chain (`CHAIN` is `prev` for the single-chain loops and one of
-     * the interleaved registers otherwise). `mk_` is the mask bit expanded
-     * to a byte mask, which is what makes the select branchless:
+     * mask marks the position, store, and update the chain register named
+     * by `CHAIN_UPDATE`. `mk_` is the mask bit expanded to a byte mask,
+     * which is what makes the select branchless:
      * x_ = xh_ ^ ((xh_ ^ e_) & mk_). The position is a parameter rather
      * than an implicit `p` so the interleaved loops can expand several
      * positions of one step in ascending order without touching p, which
-     * is what keeps the unit order the scalar loop had. */
-#define ZPSE_STRIDE_STEP(PP, XHAT, CHAIN)                                   \
+     * is what keeps the unit order the scalar loop had. The tail loops
+     * use ZPSE_STRIDE_STEP_NC: they read finished bytes back and keep no
+     * chain. */
+#define ZPSE_STRIDE_STEP_ACT(PP, XHAT, CHAIN_UPDATE)                        \
     do {                                                                    \
         uint32_t pp_ = (uint32_t)(PP);                                      \
         uint8_t xh_ = (uint8_t)(XHAT);                                      \
@@ -4074,8 +4075,12 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
         }                                                                   \
         out[pp_] = x_;                                                      \
         j += m_;                                                            \
-        CHAIN = x_;                                                         \
+        CHAIN_UPDATE;                                                       \
     } while (0)
+#define ZPSE_STRIDE_STEP(PP, XHAT, CHAIN)                                   \
+    ZPSE_STRIDE_STEP_ACT(PP, XHAT, CHAIN = x_)
+#define ZPSE_STRIDE_STEP_NC(PP, XHAT)                                       \
+    ZPSE_STRIDE_STEP_ACT(PP, XHAT, (void)0)
 
     /* Positions below the stride read the segment's earlier bytes (or the
      * initial literal at the very start of the segment). They also seed
@@ -4084,13 +4089,17 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
     for (p = 0u; p < head; p++) {
         uint8_t xh = (seg_pos + p < s) ? init : seg_base[seg_pos + p - s];
 
-        ZPSE_STRIDE_STEP(p, xh, prev);
+        ZPSE_STRIDE_STEP_NC(p, xh);
     }
 
     if (s == 1u) {
-        /* head == 1 here (nt >= 1); the chain is `prev`. */
-        for (; p < (uint32_t)nt; p++)
-            ZPSE_STRIDE_STEP(p, prev, prev);
+        /* head == 1 whenever nt >= 1; the chain is out[0]. */
+        if (p < (uint32_t)nt) {
+            uint8_t c0 = out[0];
+
+            for (; p < (uint32_t)nt; p++)
+                ZPSE_STRIDE_STEP(p, c0, c0);
+        }
     } else if (s == 2u && (uint32_t)nt >= 2u) {
         /* Two chains, one per residue class mod 2. out[0] and out[1] are
          * the current members of chain 0 and chain 1, which is exactly
@@ -4105,7 +4114,7 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
         /* Fewer than s positions left: they read the finished bytes back,
          * which are the same values the chain registers hold. */
         for (; p < (uint32_t)nt; p++)
-            ZPSE_STRIDE_STEP(p, out[p - s], prev);
+            ZPSE_STRIDE_STEP_NC(p, out[p - s]);
     } else if (s == 3u && (uint32_t)nt >= 3u) {
         uint8_t c0 = out[0];
         uint8_t c1 = out[1];
@@ -4117,7 +4126,7 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
             ZPSE_STRIDE_STEP(p + 2u, c2, c2);
         }
         for (; p < (uint32_t)nt; p++)
-            ZPSE_STRIDE_STEP(p, out[p - s], prev);
+            ZPSE_STRIDE_STEP_NC(p, out[p - s]);
     } else if (s == 4u && (uint32_t)nt >= 4u) {
         uint8_t c0 = out[0];
         uint8_t c1 = out[1];
@@ -4131,7 +4140,7 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
             ZPSE_STRIDE_STEP(p + 3u, c3, c3);
         }
         for (; p < (uint32_t)nt; p++)
-            ZPSE_STRIDE_STEP(p, out[p - s], prev);
+            ZPSE_STRIDE_STEP_NC(p, out[p - s]);
     } else if (s == 8u && (uint32_t)nt >= 8u) {
         uint8_t c0 = out[0];
         uint8_t c1 = out[1];
@@ -4153,12 +4162,14 @@ static uint16_t tile_stride_recon_scalar(uint8_t *out, uint16_t nt, uint32_t s,
             ZPSE_STRIDE_STEP(p + 7u, c7, c7);
         }
         for (; p < (uint32_t)nt; p++)
-            ZPSE_STRIDE_STEP(p, out[p - s], prev);
+            ZPSE_STRIDE_STEP_NC(p, out[p - s]);
     } else {
         for (; p < (uint32_t)nt; p++)
-            ZPSE_STRIDE_STEP(p, out[p - s], prev);
+            ZPSE_STRIDE_STEP_NC(p, out[p - s]);
     }
 #undef ZPSE_STRIDE_STEP
+#undef ZPSE_STRIDE_STEP_NC
+#undef ZPSE_STRIDE_STEP_ACT
     return (uint16_t)j;
 }
 

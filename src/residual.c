@@ -2003,7 +2003,7 @@ m3_nib_expand4(uint8_t *dst, __m128i acc, uint32_t g)
             const uint8_t *p = payload + 1u + (j + n) * 4u;                \
             __m256i w = _mm256_loadu_si256(                                \
                 (const __m256i *)(const void *)p);                         \
-            __m256i acc;                          \
+            __m256i acc;                                                   \
             __m256i q;                                                     \
             acc = _mm256_slli_epi32(                                       \
                 _mm256_sub_epi32(w, _mm256_mullo_epi32(                    \
@@ -2030,7 +2030,7 @@ m3_nib_expand4(uint8_t *dst, __m128i acc, uint32_t g)
             const uint8_t *p4 = payload + 1u + (j + n) * 4u;               \
             __m128i w4 = _mm_loadu_si128(                                  \
                 (const __m128i *)(const void *)p4);                        \
-            __m128i acc4;                            \
+            __m128i acc4;                                                  \
             __m128i q4;                                                    \
             acc4 = _mm_slli_epi32(                                         \
                 _mm_sub_epi32(w4, _mm_mullo_epi32(                         \
