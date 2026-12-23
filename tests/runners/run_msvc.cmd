@@ -47,7 +47,7 @@ exit /b 1
 set "NAME=%~1"
 if "%NAME%"=="" exit /b
 echo === build %NAME% ^(MSVC^) ===
-cl /nologo /std:c11 /O2 /W4 /DZPSE_MT /I"%REPO%\include" /I"%REPO%\tests\corpus" "%REPO%\tests\suites\%NAME%.c" "%REPO%\src\zpse_unity.c" /Fe:%NAME%.exe
+cl /nologo /std:c11 /O2 /W4 /DZPSE_MT /D_CRT_SECURE_NO_WARNINGS /I"%REPO%\include" /I"%REPO%\tests\corpus" "%REPO%\tests\suites\%NAME%.c" "%REPO%\src\zpse_unity.c" /Fe:%NAME%.exe
 if errorlevel 1 (
     echo BUILD FAILED: %NAME%
     set "FAIL=1"
@@ -63,7 +63,7 @@ exit /b
 
 :run_parity
 echo === build test_parity ^(MSVC^) ===
-cl /nologo /std:c11 /O2 /W4 /DZPSE_MT /I"%REPO%\include" /I"%REPO%\tests\corpus" "%REPO%\tests\suites\test_parity.c" "%REPO%\src\zpse_unity.c" /Fe:test_parity.exe
+cl /nologo /std:c11 /O2 /W4 /DZPSE_MT /D_CRT_SECURE_NO_WARNINGS /I"%REPO%\include" /I"%REPO%\tests\corpus" "%REPO%\tests\suites\test_parity.c" "%REPO%\src\zpse_unity.c" /Fe:test_parity.exe
 if errorlevel 1 (
     echo BUILD FAILED: test_parity
     set "FAIL=1"

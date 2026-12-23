@@ -199,6 +199,7 @@ static int text_all_ascii(const uint8_t *p, uint32_t n)
 
 /* ---- PACK --------------------------------------------------------------- */
 
+#if !ZPSE_TEXT_HAVE_SSE2
 /* Portable correctness reference. The 8-byte store for a full group writes
  * one spare byte that belongs to the NEXT group; taking it only while another
  * group follows (groups*7 is the all-full-groups payload end) keeps the last
@@ -233,6 +234,7 @@ static uint32_t text_pack_scalar(const uint8_t *in, uint32_t n, uint8_t *out)
     }
     return p;
 }
+#endif /* !ZPSE_TEXT_HAVE_SSE2 */
 
 #if ZPSE_TEXT_HAVE_BMI2
 /* pext gathers the low seven bits of every byte, in order, into the low 56
@@ -471,8 +473,9 @@ static uint32_t text_pack_dispatch(const uint8_t *in, uint32_t n, uint8_t *dst)
 #endif
 #if ZPSE_TEXT_HAVE_SSE2
     return text_pack_sse2(in, n, dst);
-#endif
+#else
     return text_pack_scalar(in, n, dst);
+#endif
 }
 
 uint32_t zpse_text_encode(const uint8_t *restrict in, uint32_t n,
@@ -515,6 +518,7 @@ uint32_t zpse_text_encode_ascii(const uint8_t *restrict in, uint32_t n,
 
 /* ---- UNPACK ------------------------------------------------------------- */
 
+#if !ZPSE_TEXT_HAVE_SSE2
 /* Portable reference. Every store is guarded by a subtraction from the
  * remaining capacity (n-op for output, in_len-p for input) so neither buffer
  * can be overrun, and the routine reports exact fill. */
@@ -553,6 +557,7 @@ static int text_unpack_scalar(const uint8_t *in, uint32_t in_len,
     }
     return (p == in_len && groups * 8u + rest == n) ? 0 : -1;
 }
+#endif /* !ZPSE_TEXT_HAVE_SSE2 */
 
 #if ZPSE_TEXT_HAVE_BMI2
 /* pdep is the exact inverse of pext with the same mask: the low 56 source
@@ -913,8 +918,9 @@ int zpse_text_decode(const uint8_t *in, uint32_t in_len, uint8_t *out,
 #endif
 #if ZPSE_TEXT_HAVE_SSE2
     return text_unpack_sse2(in, in_len, out, n);
-#endif
+#else
     return text_unpack_scalar(in, in_len, out, n);
+#endif
 }
 
 /* ---- PRICE -------------------------------------------------------------- */

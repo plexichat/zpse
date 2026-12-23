@@ -71,7 +71,7 @@ static void fill_mr(uint8_t *p, uint32_t n)
         p[2u * i] = (uint8_t)v;
         p[2u * i + 1u] = (uint8_t)(v >> 8);
     }
-    p[0] = (uint8_t)1000u;
+    p[0] = (uint8_t)(1000u & 0xFFu);
     p[1] = (uint8_t)(1000u >> 8);
 }
 

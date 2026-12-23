@@ -1010,7 +1010,7 @@ static void emitter_block(uint32_t n, uint8_t v)
          * page's 16-byte one, so read it through the parse. */
         CHECK(zpse_block_header_parse(&bh, comp, clen) == ZPSE_OK,
               "constant block header parses");
-        if (comp[0] == ((uint8_t)ZPSE_BLOCK_SYNC_TOKEN & 0xFFu) &&
+        if (comp[0] == (uint8_t)(ZPSE_BLOCK_SYNC_TOKEN & 0xFFu) &&
             comp[1] == (uint8_t)(ZPSE_BLOCK_SYNC_TOKEN >> 8)) {
             /* v1.1 one-value page: a 16-byte header and no payload at all. */
             CHECK(clen == (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT,

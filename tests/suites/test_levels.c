@@ -219,7 +219,7 @@ int main(void)
                 uint32_t ol = 0u;
                 double best = 1e18;
                 int r;
-                int rc;
+                int rc = ZPSE_OK;
 
                 for (r = 0; r < reps; r++) {
                     double t0 = now_ns();

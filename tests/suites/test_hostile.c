@@ -258,7 +258,6 @@ static void test_flat_length_mismatch(void)
             uint32_t raw = n;
             /* period 4, keepmask 0x5 => k = 2 kept lanes per group. */
             uint32_t sub = 14u + 2u * ((n + 3u) >> 2);
-            uint32_t d;
 
             for (d = 0u; d < 2u; d++) {
                 uint32_t plen = (d == 0u) ? raw - 1u : raw + 1u;
@@ -1138,7 +1137,7 @@ static void test_mrd1_hostile(void)
     CHECK(len == 27u, "mrd1: baseline RLE stream is 27 bytes");
     memset(ref, 0, sizeof ref);
     for (i = 0u; i < 81u; i++) {
-        ref[2u * i] = (uint8_t)1000u;
+        ref[2u * i] = (uint8_t)(1000u & 0xFFu);
         ref[2u * i + 1u] = (uint8_t)(1000u >> 8);
     }
     memset(obuf, 0xCC, sizeof obuf);
@@ -1183,7 +1182,7 @@ static void test_mrd1_hostile(void)
     memset(obuf, 0xCC, sizeof obuf);
     olen = 0u;
     rc = zpse_decompress_frame(b, 28u, obuf, 256u, &olen, dec_arena);
-    ref[0] = (uint8_t)1000u; ref[1] = (uint8_t)(1000u >> 8);
+    ref[0] = (uint8_t)(1000u & 0xFFu); ref[1] = (uint8_t)(1000u >> 8);
     v = 1001u; /* mrd_hdr's first sample, plus the +1 literal */
     for (i = 0u; i < 80u; i++) {
         ref[2u + 2u * i] = (uint8_t)v;
@@ -1348,7 +1347,6 @@ int main(void) {
      * header. */
     {
         uint32_t r = 0x12345u;
-        int i;
 
         for (i = 0; i < (int)sizeof input; i++) {
             r = r * 1664525u + 1013904223u;
@@ -1500,7 +1498,6 @@ int main(void) {
         const uint32_t n = 256u;
         uint8_t tok[16];
         uint8_t obuf[256u + 16u];
-        uint32_t olen;
         ZpseBlockHeader bh;
         int ok, j;
 
@@ -1612,7 +1609,6 @@ int main(void) {
         uint8_t fb[16u + 32u];
         ZpseBlockHeader fh;
         uint32_t folen = 0u;
-        int rc;
 
         flat_make(fb, 32u, ZPSE_FLAT_RAW, 0u, 11u);
         CHECK(zpse_block_header_parse_flat(&fh, fb, sizeof fb) == ZPSE_OK &&

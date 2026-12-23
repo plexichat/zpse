@@ -5427,7 +5427,6 @@ int zpse_block_retag(uint8_t *block, uint32_t block_len,
     if (zpse_load_u16le(block) == (uint16_t)ZPSE_BLOCK_SYNC_FLAT) {
         ZpseBlockHeader fh;
         uint8_t flags;
-        int last;
         int frc;
 
         frc = zpse_block_header_parse_flat(&fh, block, block_len);
@@ -5454,7 +5453,6 @@ int zpse_block_retag(uint8_t *block, uint32_t block_len,
     if (zpse_load_u16le(block) == (uint16_t)ZPSE_BLOCK_SYNC_TEXT) {
         ZpseBlockHeader th;
         uint8_t flags;
-        int last;
         int trc;
 
         /* This must stay ahead of the generic path below: that path hardcodes

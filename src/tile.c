@@ -2990,7 +2990,6 @@ ZPSE_HOT int zpse_tile_pack(uint8_t predictor_id, const ZpseTileClass *cl,
         res_mode == (uint8_t)ZPSE_R_EXCLUSION_U8) {
         uint32_t base = (uint32_t)ZPSE_TILE_HEADER_SIZE;
         uint32_t total = base + (uint32_t)k;
-        int rrc;
 
         if (total > record_cap)
             return ZPSE_OUTPUT_OVERFLOW;

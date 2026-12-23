@@ -291,7 +291,7 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
     size_t sample;
     size_t i;
     unsigned distinct;
-    unsigned next_code;
+    unsigned next_code = 0;
     int w, map16;
     size_t map_bytes, payload_off, payload, needed;
     size_t groups, rest, p, safe_groups;
@@ -349,7 +349,6 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
         }
         distinct = 128;
     } else {
-        next_code = 0;
         for (i = 0; i < 128; i++) {
             if (present[i]) {
                 map[i] = (uint8_t)next_code;
@@ -507,7 +506,7 @@ int zpse_repack_decode(const uint8_t *in, size_t in_len, uint8_t *out,
         return 0;
     }
     flags = rp_get16(in + RP_OFF_FLAGS);
-    if ((flags & (uint16_t)~RP_FLAG_MAP16) != 0u) {
+    if ((flags & ~(uint16_t)RP_FLAG_MAP16) != 0u) {
         return 0; /* reserved flag bits set */
     }
     map16 = (flags & RP_FLAG_MAP16) != 0;

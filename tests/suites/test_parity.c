@@ -825,7 +825,6 @@ int main(void)
     {
         static const uint32_t tsz[3] = { 4096u, 16384u, 65536u };
         static const uint32_t tlvl[3] = { 1u, 6u, 9u };
-        char nm[64];
         uint32_t si;
         uint32_t li;
 

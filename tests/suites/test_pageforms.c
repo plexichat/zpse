@@ -210,7 +210,7 @@ static void test_roundtrips(void)
              * constant page onto the long-header path. */
             if (s == 0u || s == 1u) {
                 CHECK(clen == TOKLEN &&
-                          comp[0] == (uint8_t)ZPSE_BLOCK_SYNC_TOKEN &&
+                          comp[0] == (uint8_t)(ZPSE_BLOCK_SYNC_TOKEN & 0xFFu) &&
                           comp[1] == (uint8_t)(ZPSE_BLOCK_SYNC_TOKEN >> 8),
                       "shape %s + %s: constant page is not a 16-byte token",
                       shape_name((int)s), flag_names[f]);
@@ -239,7 +239,7 @@ static void test_token(void)
     memcpy(copy, tok, (size_t)TOKLEN);
 
     CHECK(clen == TOKLEN, "token must be exactly 16 bytes (got %u)", clen);
-    CHECK(tok[0] == (uint8_t)ZPSE_BLOCK_SYNC_TOKEN &&
+    CHECK(tok[0] == (uint8_t)(ZPSE_BLOCK_SYNC_TOKEN & 0xFFu) &&
               tok[1] == (uint8_t)(ZPSE_BLOCK_SYNC_TOKEN >> 8),
           "token sync is 0x50B8");
     CHECK(tok[2] == (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET) &&
@@ -582,7 +582,7 @@ static uint32_t flat_build_case(uint8_t *blk, uint8_t *expect, uint32_t n,
     }
     }
 
-    blk[0] = (uint8_t)ZPSE_BLOCK_SYNC_FLAT;
+    blk[0] = (uint8_t)(ZPSE_BLOCK_SYNC_FLAT & 0xFFu);
     blk[1] = (uint8_t)(ZPSE_BLOCK_SYNC_FLAT >> 8);
     blk[2] = (uint8_t)ZPSE_B_RESET;
     blk[3] = codec;
@@ -638,21 +638,21 @@ static void test_flat_property(void)
 
     /* Randomized batch: codec, n, alpha and SUBLANE period all from the PRNG. */
     for (i = 0u; i < 400u; i++) {
-        uint32_t c = fp_rnd() % ((uint32_t)ZPSE_FLAT_SUBLELANE + 1u);
+        uint32_t codec = fp_rnd() % ((uint32_t)ZPSE_FLAT_SUBLELANE + 1u);
         uint32_t n = 1u + fp_rnd() % 4096u;
-        uint32_t alpha = (c == ZPSE_FLAT_NIBBLE4) ? (fp_rnd() % 16u) + 1u
-                       : (c == ZPSE_FLAT_BIT2) ? (fp_rnd() % 4u) + 1u
+        uint32_t alpha = (codec == ZPSE_FLAT_NIBBLE4) ? (fp_rnd() % 16u) + 1u
+                       : (codec == ZPSE_FLAT_BIT2) ? (fp_rnd() % 4u) + 1u
                        : 1u;
         uint32_t period = 1u << (fp_rnd() & 3u);
         uint32_t olen = 0u, plen;
         int rc;
 
-        plen = flat_build_case(comp, src, n, (uint8_t)c, alpha, period);
+        plen = flat_build_case(comp, src, n, (uint8_t)codec, alpha, period);
         memset(dec, 0xA5, sizeof dec);
         rc = zpse_decompress_block(comp, 16u + plen, dec, sizeof dec, &olen, da);
         CHECK(rc == ZPSE_OK && olen == n && memcmp(dec, src, n) == 0,
               "flat property random codec %u n %u alpha %u period %u (%s)",
-              c, n, alpha, period, zpse_status_name(rc));
+              codec, n, alpha, period, zpse_status_name(rc));
     }
 }
 
@@ -722,7 +722,7 @@ static void text_expected_header(uint8_t out[16], uint32_t n, uint32_t c,
     uint16_t nstored = (n == TEXT_MAX) ? 0u : (uint16_t)n;
 
     memset(out, 0, 16u);
-    out[0] = (uint8_t)ZPSE_BLOCK_SYNC_TEXT;
+    out[0] = (uint8_t)(ZPSE_BLOCK_SYNC_TEXT & 0xFFu);
     out[1] = (uint8_t)(ZPSE_BLOCK_SYNC_TEXT >> 8);
     out[2] = flags;
     /* [3..6) reserved, left zero. */

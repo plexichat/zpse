@@ -1335,6 +1335,12 @@ static int zpse_mt_batch_one(const uint8_t *in, const uint32_t *offsets,
 
 #if defined(ZPSE_MT)
 
+#if defined(_MSC_VER)
+/* The alignment padding is intentional: next and failed sit on separate
+ * cache lines. */
+#pragma warning(push)
+#pragma warning(disable: 4324)
+#endif
 typedef struct ZpseMtBatchJob {
     const uint8_t *in;
     const uint32_t *offsets;
@@ -1349,6 +1355,9 @@ typedef struct ZpseMtBatchJob {
     _Alignas(ZPSE_ARENA_ALIGN) volatile long next;
     _Alignas(ZPSE_ARENA_ALIGN) volatile int failed;
 } ZpseMtBatchJob;
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 typedef struct ZpseMtBatchArg {
     ZpseMtBatchJob *job;
@@ -1591,6 +1600,12 @@ typedef struct ZpsePoolWorker {
 #endif
 } ZpsePoolWorker;
 
+#if defined(_MSC_VER)
+/* The alignment padding is intentional: failed and next sit on separate
+ * cache lines. */
+#pragma warning(push)
+#pragma warning(disable: 4324)
+#endif
 struct ZpseBatchPool {
 #if defined(_WIN32)
     SRWLOCK lock;
@@ -1621,6 +1636,9 @@ struct ZpseBatchPool {
     _Alignas(ZPSE_ARENA_ALIGN) volatile long next;
     ZpsePoolWorker w[ZPSE_MT_MAX_THREADS]; /* w[0] is the calling thread */
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 static void *zpse_pool_align(void *p)
 {
