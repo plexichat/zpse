@@ -2666,11 +2666,10 @@ static int tile_check_modes(uint8_t mask_mode, uint8_t res_mode, uint16_t nt,
 /* Base-M packing group for the mode-3 length estimate. Mirrors the
  * normative Sec. 9.2 table via the shared helper in residual.c. */
 static uint16_t tile_res_len(uint8_t res_mode, const ZpseTileClass *cl,
-                             uint16_t nt, uint16_t k)
+                             uint16_t k)
 {
     uint32_t kk = k;
 
-    (void)nt;
     switch (res_mode) {
     case ZPSE_R_EXCLUSION_U8:
     case ZPSE_R_RAW_ACTUAL:
@@ -2819,9 +2818,9 @@ ZPSE_HOT void zpse_tile_choose_modes(const ZpseTileClass *cl, uint16_t nt,
             best_m = (uint8_t)ZPSE_M_RUNS;
     }
 
-    best_rlen = tile_res_len(0u, cl, nt, k);
+    best_rlen = tile_res_len(0u, cl, k);
     for (rm = 1u; rm <= (uint8_t)ZPSE_R_SIGNED_DELTA; rm++) {
-        uint16_t l = tile_res_len(rm, cl, nt, k);
+        uint16_t l = tile_res_len(rm, cl, k);
         /* RAW_ACTUAL costs exactly what EXCLUSION_U8 does (one byte per
          * exception), so on a tie it wins whenever a real mix of hits and
          * exceptions is present: the decoder then copies the byte instead
@@ -2845,10 +2844,9 @@ ZPSE_HOT void zpse_tile_choose_modes(const ZpseTileClass *cl, uint16_t nt,
  * See tile.h. Kept here so the mask/residual length rules stay next to the
  * mode chooser that selects them: the pricing probe calls this instead of
  * packing a tile it will throw away. */
-uint32_t zpse_tile_record_len(const ZpseTileClass *cl, uint8_t predictor_id,
-                              uint16_t nt, uint8_t mask_mode, uint8_t res_mode)
+uint32_t zpse_tile_record_len(const ZpseTileClass *cl, uint16_t nt,
+                              uint8_t mask_mode, uint8_t res_mode)
 {
-    (void)predictor_id; /* all live ids cost the same; kept for callers */
     uint32_t n = (uint32_t)ZPSE_TILE_HEADER_SIZE;
     uint16_t k;
 
@@ -2879,7 +2877,7 @@ uint32_t zpse_tile_record_len(const ZpseTileClass *cl, uint8_t predictor_id,
          * length. The caller's defensive fallback handles it. */
         return 0;
     }
-    n += tile_res_len(res_mode, cl, nt, k);
+    n += tile_res_len(res_mode, cl, k);
     return n;
 }
 
@@ -4801,7 +4799,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
                             struct ZpseTileHeader th, uint16_t nt, uint16_t k,
                             uint8_t initial_literal, int tile_reset,
                             const uint8_t *seg_base, uint32_t seg_pos,
-                            uint8_t *out, uint32_t out_cap,
+                            uint8_t *out,
                             uint32_t words[8], uint8_t *resid, int8_t *deltas)
 {
     uint8_t mask_mode;
@@ -4815,7 +4813,6 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
     int fresh;
     int fam;
 
-    (void)out_cap; /* bounded by the caller before this body is entered */
     /* Decode-side guard: no reserved id may reach family dispatch. */
     if (tile_pred_reserved(th.predictor_id))
         return ZPSE_BAD_PREDICTOR;
@@ -5300,14 +5297,14 @@ static int tile_decode_body(ZpseLaneState *lanes, const uint8_t *record,
                             struct ZpseTileHeader th, uint16_t nt, uint16_t k,
                             uint8_t initial_literal, int tile_reset,
                             const uint8_t *seg_base, uint32_t seg_pos,
-                            uint8_t *out, uint32_t out_cap)
+                            uint8_t *out)
 {
     uint32_t words[8];
     uint8_t resid[256];
     int8_t deltas[256];
 
     return tile_decode_core(lanes, record, th, nt, k, initial_literal,
-                            tile_reset, seg_base, seg_pos, out, out_cap,
+                            tile_reset, seg_base, seg_pos, out,
                             words, resid, deltas);
 }
 
@@ -5336,6 +5333,6 @@ int zpse_tile_decode(ZpseLaneState *lanes, const uint8_t *record,
     if ((uint32_t)nt > out_cap)
         return ZPSE_OUTPUT_OVERFLOW;
     return tile_decode_body(lanes, record, th, nt, k, initial_literal,
-                            tile_reset, seg_base, seg_pos, out, out_cap);
+                            tile_reset, seg_base, seg_pos, out);
 }
 

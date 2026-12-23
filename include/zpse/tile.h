@@ -109,8 +109,8 @@ void zpse_tile_choose_modes(const ZpseTileClass *cl, uint16_t nt,
  * count) + residual payload (tile_res_len). `mask_mode` must be one of the
  * modes zpse_tile_choose_modes produces; any other mode (or a NULL cl)
  * returns 0 so a caller can fall back to a real pack if it must. */
-uint32_t zpse_tile_record_len(const ZpseTileClass *cl, uint8_t predictor_id,
-                              uint16_t nt, uint8_t mask_mode, uint8_t res_mode);
+uint32_t zpse_tile_record_len(const ZpseTileClass *cl, uint16_t nt,
+                              uint8_t mask_mode, uint8_t res_mode);
 
   /* Predict + compare one tile against `actual`, filling cl and advancing
    * the lane state exactly as zpse_tile_decode will while decoding it.

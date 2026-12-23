@@ -2850,7 +2850,7 @@ static uint32_t seg_tile_price(ZpseEncoder *e, ZpseLaneState *lanes,
              * just to read zpse_tile_pack's return value; the length is a
              * closed form of (cl, nt, chosen modes) and at_pred -- which only
              * SIGNED_DELTA's packer reads -- is never needed here. */
-            n = (int)zpse_tile_record_len(&cl, pred, nt, mm, rr);
+            n = (int)zpse_tile_record_len(&cl, nt, mm, rr);
             if (n < 8) {
                 /* Defensive fallback: the always-legal minimal pair, exactly
                  * as the main tile loop uses. Kept for the same reason it is
@@ -2861,7 +2861,7 @@ static uint32_t seg_tile_price(ZpseEncoder *e, ZpseLaneState *lanes,
                      : ((uint32_t)cl.k <= (((uint32_t)nt + 7u) >> 3) ? 2u
                                                                      : 1u);
                 rr = 0u;
-                n = (int)zpse_tile_record_len(&cl, pred, nt, mm, rr);
+                n = (int)zpse_tile_record_len(&cl, nt, mm, rr);
             }
             if (n < 8) {
                 continue;

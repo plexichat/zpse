@@ -2712,7 +2712,7 @@ static const ZpseLevel zpse_level[10] = {
 };
 
 /* The row for a level number (1-9). An out-of-range level cannot reach here
- * -- enc_flags_ok rejects it -- so the default is a bound, not a policy. */
+ * -- zpse_wf_flags_ok rejects it -- so the default is a bound, not a policy. */
 static const ZpseLevel *zpse_level_row(uint32_t lvl)
 {
     return &zpse_level[lvl <= 9u ? lvl : 9u];
@@ -2730,12 +2730,11 @@ static const ZpseLevel *zpse_level_row(uint32_t lvl)
 #define ZPSE_LZ4_SCREEN_NUM 18u
 #define ZPSE_LZ4_SCREEN_SAMPLES 2u
 
-static uint32_t zpse_lz_min_bpc(uint32_t speed)
+static uint32_t zpse_lz_min_bpc(void)
 {
     uint32_t accel;
     uint32_t bpc;
 
-    (void)speed;
     accel = (uint32_t)zpse_level_row(ZPSE_ENC_SPEED_DEFAULT)->accel;
     if (accel == 0u) {
         accel = 1u;
@@ -3134,8 +3133,7 @@ static int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
  * The margin is the format's size-only one: the nine-level table is the sole
  * authority for a block over a page, and the page path is FLAT. */
 static int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
-                              int have_best, uint32_t best_total,
-                              uint32_t speed)
+                              int have_best, uint32_t best_total)
 {
     uint32_t lz_cmds;
     uint32_t raw_len;
@@ -3165,7 +3163,7 @@ static int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
      * The encoder leaves a nonzero placeholder so discarded streams need no
      * walk; a winning stream must carry the same bytes as before. */
     zpse_store_u32le(stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 4u, lz_cmds);
-    if (lz_cmds != 0u && n / lz_cmds < zpse_lz_min_bpc(speed)) {
+    if (lz_cmds != 0u && n / lz_cmds < zpse_lz_min_bpc()) {
         return 0;
     }
     return 1;
@@ -5297,8 +5295,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 #endif
                 }
                 if (rc == ZPSE_OK &&
-                    zpse_block_lz_wins(n, e->best, lz_total, 1, atotal,
-                                       lz_speed)) {
+                    zpse_block_lz_wins(n, e->best, lz_total, 1, atotal)) {
                     /* ---- The gate's total is arithmetic, so the trial is
                      * not needed to settle it ---------------------------
                      *
@@ -5487,8 +5484,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
          * above it -- and it keeps the size suite's contract exact. */
         if (lrc == ZPSE_OK && lz_total < blk_budget(n, ZPSE_E_SZ_CAND) &&
             lz_total <= out_cap && lz_total >= n / 64u &&
-            zpse_block_lz_wins(n, e->cand, lz_total, 0, 0u,
-                               e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK)) {
+            zpse_block_lz_wins(n, e->cand, lz_total, 0, 0u)) {
             memcpy(out, e->cand, lz_total);
             lz_total = zpse_block_shrink_page(out, n, lz_total);
             /* try_lz's stream carries ZPSE_B_LZ: invalidate. */
@@ -5807,7 +5803,6 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                                      (uint32_t)ZPSE_ENC_SPEED_MASK,
                                  have_best, best_total, lz_cache)) {
             uint32_t lz_total = 0u;
-            uint32_t lz_speed = e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK;
 
             /* Cap the pass at the size it could still win at. `lz_wins`
              * keeps the form only when its total is smaller than the
@@ -5840,7 +5835,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
              * measurements they came from. */
             if (rc == ZPSE_OK &&
                 zpse_block_lz_wins(n, e->cand, lz_total, have_best,
-                                   best_total, lz_speed)) {
+                                   best_total)) {
                 if (direct_out) {
                     /* In direct_out mode, `out` is the caller's buffer with
                      * capacity `tcap` (= out_cap). `lz_total` can be up to

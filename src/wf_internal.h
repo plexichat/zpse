@@ -8,6 +8,45 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "zpse/constants.h"
+
+/* Whole-frame codec flags. These five bits are private to the frame API and
+ * parallel encode rather than in a public header. They sit above every
+ * allocated ZPSE_ENC_* bit (the highest live one is HUF at 8; bits 9-13 are
+ * free or reserved), so no existing caller's flags change meaning.
+ *
+ * Bits 14-16 (REPACK / RLEFAST / F64FAST) are pure opt-ins: no bit means no
+ * attempt. Bits 17-18 (DPCM1 / MRD) are deprecated no-ops: the two 16-bit
+ * codecs are content-gated and run by default on every whole-frame attempt
+ * without CHECKSUM, so passing either bit produces the same bytes as passing
+ * none. The bits remain accepted so an older caller still compiles and
+ * round-trips. All five are stripped before the block encoder sees them. */
+#define ZPSE_ENC_REPACK  (UINT32_C(1) << 14)
+#define ZPSE_ENC_RLEFAST (UINT32_C(1) << 15)
+#define ZPSE_ENC_F64FAST (UINT32_C(1) << 16)
+#define ZPSE_ENC_DPCM1   (UINT32_C(1) << 17)
+#define ZPSE_ENC_MRD     (UINT32_C(1) << 18)
+#define ZPSE_WHOLE_FRAME_FLAGS                                                \
+    ((uint32_t)(ZPSE_ENC_REPACK | ZPSE_ENC_RLEFAST | ZPSE_ENC_F64FAST |      \
+                ZPSE_ENC_DPCM1 | ZPSE_ENC_MRD))
+
+/* Same encoder option validation as the frame API: whole-frame flags and
+ * block options are accepted, junk bits and out-of-range levels are not. */
+static inline int zpse_wf_flags_ok(uint32_t enc_flags)
+{
+    uint32_t lvl;
+
+    if ((enc_flags &
+         ~(uint32_t)(ZPSE_ENC_CHECKSUM | ZPSE_ENC_SPEED_MASK |
+                     ZPSE_ENC_LZ_FAST | ZPSE_ENC_HUF |
+                     ZPSE_WHOLE_FRAME_FLAGS)) != 0u) {
+        return 0;
+    }
+    lvl = (uint32_t)((enc_flags & ZPSE_ENC_SPEED_MASK) >>
+                     ZPSE_ENC_SPEED_SHIFT);
+    return lvl <= 9u;
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif

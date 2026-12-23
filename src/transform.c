@@ -2303,7 +2303,7 @@ static void zpse_transform_inverse_page(const ZpseTransformMeta *meta,
                                         uint8_t w,
                                         const uint8_t *const segs[16],
                                         const uint32_t seg_lens[16],
-                                        uint8_t *out, uint32_t n)
+                                        uint8_t *out)
 {
     uint32_t rows = seg_lens[0];
     uint32_t full;
@@ -2311,7 +2311,6 @@ static void zpse_transform_inverse_page(const ZpseTransformMeta *meta,
     int delta = zpse_needs_delta(meta->transform_id, meta->stride_flags);
     int xorr = zpse_needs_xor(meta->transform_id);
 
-    (void)n;
     for (s = 1; s < w; s++) {
         if (seg_lens[s] < rows) {
             rows = seg_lens[s];
@@ -2931,7 +2930,7 @@ static int zpse_transform_inverse_impl(const ZpseTransformMeta *meta,
      * stage-free, uses aligned loads, and is byte-identical. */
     if (n <= 4096u && meta->transform_id >= 3u &&
         meta->transform_id <= 10u && zpse_pf_ok(segs, w)) {
-        zpse_transform_inverse_page(meta, w, segs, seg_lens, out, n);
+        zpse_transform_inverse_page(meta, w, segs, seg_lens, out);
         return ZPSE_OK;
     }
 #endif

@@ -3,6 +3,7 @@
 #include "zpse/api.h"
 
 #include "zpse/arena.h"
+#include "zpse/bits.h"
 #include "zpse/block.h"
 #include "zpse/f64fast.h"
 #include "zpse/dpcm1.h"
@@ -18,57 +19,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Whole-frame codec flags. These five bits are defined here rather than in a
- * public header because this translation unit is the only consumer; the header
- * owner can promote them verbatim without changing any behaviour. They sit
- * above every allocated ZPSE_ENC_* bit (the highest live one is HUF at 8;
- * bits 9-13 are free or reserved), so no existing caller's flags change
- * meaning.
- *
- * Bits 14-16 (REPACK / RLEFAST / F64FAST) are still pure opt-ins: no bit means
- * no attempt. Bits 17-18 (DPCM1 / MRD) are DEPRECATED NO-OPs: the two 16-bit
- * codecs are content-gated and run by default on every whole-frame attempt
- * without CHECKSUM, so passing either bit produces the same bytes as passing
- * none. The bits remain accepted so an older caller still compiles and
- * round-trips. All five are stripped before the block encoder sees them.
- * zpse_whole_frame_try() below is the single place that acts on them; both
- * zpse_compress_frame_ex and the parallel frame encode call it. */
-#ifndef ZPSE_ENC_REPACK
-#define ZPSE_ENC_REPACK (UINT32_C(1) << 14)
-#endif
-#ifndef ZPSE_ENC_RLEFAST
-#define ZPSE_ENC_RLEFAST (UINT32_C(1) << 15)
-#endif
-#ifndef ZPSE_ENC_F64FAST
-#define ZPSE_ENC_F64FAST (UINT32_C(1) << 16)
-#endif
-#ifndef ZPSE_ENC_DPCM1
-#define ZPSE_ENC_DPCM1 (UINT32_C(1) << 17)
-#endif
-#ifndef ZPSE_ENC_MRD
-#define ZPSE_ENC_MRD (UINT32_C(1) << 18)
-#endif
-#define ZPSE_WHOLE_FRAME_FLAGS                                                \
-    ((uint32_t)(ZPSE_ENC_REPACK | ZPSE_ENC_RLEFAST | ZPSE_ENC_F64FAST |      \
-                ZPSE_ENC_DPCM1 | ZPSE_ENC_MRD))
-
 /* Smallest valid ZRPK (repack whole-frame) header: magic/version/width/flags
  * (8), n u64 (8), payload_len/distinct/header_crc32 (12) and a 16-byte MAP16
  * symbol map = 44 bytes. repack.h does not export this, so name it here. */
 #define API_ZRPK_MIN_HEADER 44u
-
-/* Byte-assembled little-endian loads for the whole-frame headers. No unaligned
- * dereference and no dependence on the host's byte order. */
-static uint32_t api_load32le(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static uint64_t api_load64le(const uint8_t *p)
-{
-    return (uint64_t)api_load32le(p) | ((uint64_t)api_load32le(p + 4) << 32);
-}
 
 /* Seven distinct four-byte magics: PSE1 = "PSE1", F7P1 = "F7P1",
  * "ZRPK", "RLE1", "F64F", "DCM1" and "MRD1". They differ in at least one byte,
@@ -219,23 +173,6 @@ static int dec_flags_ok(uint32_t dec_flags)
     return (dec_flags & ~(uint32_t)ZPSE_DEC_VALID_MASK) == 0u;
 }
 
-static int enc_flags_ok(uint32_t enc_flags)
-{
-    uint32_t lvl;
-
-    if ((enc_flags &
-         ~(uint32_t)(ZPSE_ENC_CHECKSUM | ZPSE_ENC_SPEED_MASK |
-                     ZPSE_ENC_LZ_FAST | ZPSE_ENC_HUF |
-                     ZPSE_ENC_REPACK | ZPSE_ENC_RLEFAST |
-                      ZPSE_ENC_F64FAST | ZPSE_ENC_DPCM1 |
-                      ZPSE_ENC_MRD)) != 0u) {
-        return 0;
-    }
-    lvl = (uint32_t)((enc_flags & ZPSE_ENC_SPEED_MASK) >>
-                     ZPSE_ENC_SPEED_SHIFT);
-    return lvl <= 9u;
-}
-
 int zpse_compress_block(const uint8_t *in, uint32_t n,
                         uint8_t *out, uint32_t out_cap,
                         uint32_t *out_len_out,
@@ -262,7 +199,7 @@ int zpse_compress_block_ex(const uint8_t *in, uint32_t n,
     if (n == 0 || n > ZPSE_MAX_BLOCK_SIZE) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
-    if (!enc_flags_ok(enc_flags)) {
+    if (!zpse_wf_flags_ok(enc_flags)) {
         return ZPSE_BAD_ARG;
     }
     rc = zpse_encoder_init(&enc, enc_arena, (size_t)ZPSE_ENC_ARENA_SIZE);
@@ -445,7 +382,7 @@ int zpse_compress_frame_ex(const uint8_t *in, size_t n,
         nominal_block_size > ZPSE_MAX_BLOCK_SIZE) {
         return ZPSE_BAD_ARG;
     }
-    if (!enc_flags_ok(enc_flags)) {
+    if (!zpse_wf_flags_ok(enc_flags)) {
         return ZPSE_BAD_ARG;
     }
     if (zpse_whole_frame_try(in, n, out, out_cap, out_len_out, enc_flags,
@@ -487,7 +424,7 @@ int zpse_compress_frame_indexed(const uint8_t *in, size_t n,
         nominal_block_size > ZPSE_MAX_BLOCK_SIZE) {
         return ZPSE_BAD_ARG;
     }
-    if (!enc_flags_ok(enc_flags)) {
+    if (!zpse_wf_flags_ok(enc_flags)) {
         return ZPSE_BAD_ARG;
     }
     rc = zpse_encoder_init(&enc, enc_arena, (size_t)ZPSE_ENC_ARENA_SIZE);
@@ -599,7 +536,7 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len < (size_t)API_ZRPK_MIN_HEADER) {
             return ZPSE_TRUNCATED;
         }
-        n64 = api_load64le(in + 8); /* original length, u64 LE */
+        n64 = zpse_load_u64le(in + 8); /* original length, u64 LE */
         if (n64 > (uint64_t)SIZE_MAX) {
             return ZPSE_BAD_HEADER;
         }
@@ -625,7 +562,7 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len > (size_t)UINT32_MAX) {
             return ZPSE_TRUNCATED;
         }
-        n = api_load32le(in + 4); /* original length, u32 LE */
+        n = zpse_load_u32le(in + 4); /* original length, u32 LE */
         /* rlefast_decode takes n but no out_cap, so bound it here. */
         if ((size_t)n > out_cap) {
             return ZPSE_OUTPUT_OVERFLOW;
@@ -647,7 +584,7 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len > (size_t)UINT32_MAX) {
             return ZPSE_TRUNCATED;
         }
-        n = api_load32le(in + 8); /* original length, u32 LE */
+        n = zpse_load_u32le(in + 8); /* original length, u32 LE */
         /* f64fast_decode takes n but no out_cap, so bound it here. */
         if ((size_t)n > out_cap) {
             return ZPSE_OUTPUT_OVERFLOW;
@@ -672,7 +609,7 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len > (size_t)UINT32_MAX) {
             return ZPSE_TRUNCATED;
         }
-        n = api_load32le(in + 4); /* original length, u32 LE */
+        n = zpse_load_u32le(in + 4); /* original length, u32 LE */
         if ((size_t)n > out_cap) {
             return ZPSE_OUTPUT_OVERFLOW;
         }
@@ -694,7 +631,7 @@ int zpse_decompress_frame_ex(const uint8_t *in, size_t in_len,
         if (in_len > (size_t)UINT32_MAX) {
             return ZPSE_TRUNCATED;
         }
-        n = api_load32le(in + 4); /* original length, u32 LE */
+        n = zpse_load_u32le(in + 4); /* original length, u32 LE */
         if ((size_t)n > out_cap) {
             return ZPSE_OUTPUT_OVERFLOW;
         }
