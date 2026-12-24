@@ -134,12 +134,12 @@ uint8_t zpse_base_m_group(uint8_t m)
     case 5: return 13;
     case 6: return 11;
     case 7: return 10;
-    case 9: return 9;
+    case 9:
     case 10: return 9;
-    case 11: return 8;
-    case 12: return 8;
+    case 11:
+    case 12:
     case 13: return 8;
-    case 14: return 7;
+    case 14:
     case 15: return 7;
     default: return 0;
     }

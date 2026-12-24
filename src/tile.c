@@ -926,8 +926,7 @@ static int tile_unpack_deltas(const uint8_t *payload, uint16_t payload_len,
             uint8_t enc = payload[1u + i];
             if (enc == 0u)
                 return ZPSE_BAD_RESIDUAL;
-            deltas[i] = (enc < 128u) ? (int8_t)enc :
-                                       (int8_t)((int)enc - 256);
+            deltas[i] = (int8_t)((int)(enc & 0x7Fu) - (int)(enc & 0x80u));
         }
     }
     return ZPSE_OK;
@@ -2627,11 +2626,9 @@ static int tile_check_modes(uint8_t mask_mode, uint8_t res_mode, uint16_t nt,
         return ZPSE_BAD_RESIDUAL;
     if (k > nt)
         return ZPSE_BAD_MASK;
-    if (mask_mode == (uint8_t)ZPSE_M_ALL_HIT) {
-        if (k != 0u)
-            return ZPSE_BAD_MASK;
-    } else if (mask_mode == (uint8_t)ZPSE_M_ASCII_PACK) {
-        /* The form is written by zpse_tile_pack_ascii, never by the mode
+    if (mask_mode == (uint8_t)ZPSE_M_ALL_HIT ||
+        mask_mode == (uint8_t)ZPSE_M_ASCII_PACK) {
+        /* ASCII_PACK is written by zpse_tile_pack_ascii, never by the mode
          * search, so this only keeps the two sides' legality rules equal. */
         if (k != 0u)
             return ZPSE_BAD_MASK;
@@ -2996,9 +2993,8 @@ ZPSE_HOT int zpse_tile_pack(uint8_t predictor_id, const ZpseTileClass *cl,
         return (int)total;
     }
 
-    if (mask_mode == (uint8_t)ZPSE_M_ALL_HIT) {
-        ec = 0;
-    } else if (mask_mode == (uint8_t)ZPSE_M_ALL_EXCEPTION) {
+    if (mask_mode == (uint8_t)ZPSE_M_ALL_HIT ||
+        mask_mode == (uint8_t)ZPSE_M_ALL_EXCEPTION) {
         ec = 0;
     } else {
         ec = (uint8_t)k; /* k <= nt-1 <= 255 here */

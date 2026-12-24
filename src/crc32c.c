@@ -825,7 +825,7 @@ static ZPSE_CRC32C_TARGET uint32_t zpse_crc32c_hw(uint32_t crc,
     if (len >= (size_t)ZPSE_CRC32C_SPLIT_MIN &&
         (uint64_t)len <= ZPSE_CRC32C_SPLIT_MAX) {
         size_t lenA = len / 3u;
-        size_t lenB = len / 3u;
+        size_t lenB = lenA;
         size_t lenC = len - lenA - lenB; /* lenA <= lenB <= lenC <= lenA+2 */
         const uint8_t *a = p;
         const uint8_t *b = p + lenA;
