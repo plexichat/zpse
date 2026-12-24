@@ -2723,22 +2723,17 @@ static int zpse_block_write_token(const uint8_t *in,
                                   uint32_t n, uint32_t seq, int is_last,
                                   uint8_t *out, uint32_t out_cap)
 {
-    uint8_t flags = (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET |
-                              (is_last ? ZPSE_B_LAST : 0u));
+    ZpseBlockHeader h = {0};
 
     if (out_cap < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    zpse_store_u16le(out + 0, (uint16_t)ZPSE_BLOCK_SYNC_TOKEN);
-    out[2] = flags;
-    out[3] = in[0];
-    out[4] = 1u;
-    out[5] = 0u;
-    zpse_store_u16le(out + 6, (uint16_t)n);
-    zpse_store_u16le(out + 8, (uint16_t)ZPSE_BLOCK_HEADER_SIZE_SHORT);
-    zpse_store_u32le(out + 10, seq);
-    zpse_store_u16le(out + 14,
-                     (uint16_t)(zpse_crc32c(out, 14) & UINT32_C(0xFFFF)));
+    h.block_flags = (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET |
+                              (is_last ? ZPSE_B_LAST : 0u));
+    h.transform_id = in[0];
+    h.uncompressed_size = n;
+    h.block_sequence_number = seq;
+    zpse_block_header_serialize_token(out, &h);
     return (int)ZPSE_BLOCK_HEADER_SIZE_SHORT;
 }
 

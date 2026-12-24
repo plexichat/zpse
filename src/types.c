@@ -427,7 +427,6 @@ static void zpse_page_header_seal(uint8_t out[16])
 
 void zpse_block_header_serialize_short(uint8_t out[16], const ZpseBlockHeader *h)
 {
-
     if (out == 0 || h == 0) {
         return;
     }
@@ -450,7 +449,6 @@ void zpse_block_header_serialize_short(uint8_t out[16], const ZpseBlockHeader *h
  * reader that guarantees it. */
 void zpse_block_header_serialize_token(uint8_t out[16], const ZpseBlockHeader *h)
 {
-
     if (out == 0 || h == 0) {
         return;
     }
@@ -470,7 +468,6 @@ void zpse_block_header_serialize_token(uint8_t out[16], const ZpseBlockHeader *h
  * recomputed over the first fourteen bytes. */
 void zpse_block_header_serialize_flat(uint8_t out[16], const ZpseBlockHeader *h)
 {
-
     if (out == 0 || h == 0) {
         return;
     }
