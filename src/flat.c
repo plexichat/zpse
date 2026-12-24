@@ -239,12 +239,24 @@ static void flat_sublane_scalar(const uint8_t *restrict sub,
 
 /* ---- decoder + validation -------------------------------------------- */
 
+static int flat_check_payload_len(uint32_t payload_len, uint32_t expected)
+{
+    if (payload_len < expected) {
+        return ZPSE_TRUNCATED;
+    }
+    if (payload_len != expected) {
+        return ZPSE_BAD_ARG;
+    }
+    return ZPSE_OK;
+}
+
 int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
                             const uint8_t *payload, uint32_t payload_len,
                             uint8_t *out, uint32_t n, uint32_t dec_flags,
                             const uint8_t **last_out)
 {
     uint32_t expected;
+    int rc;
 
     /* Common argument checks. n == 0 and n > one page are rejected before
      * any payload field is read; a caller with a non-page-size output has
@@ -265,11 +277,9 @@ int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
             return ZPSE_BAD_ARG;
         }
         expected = n;
-        if (payload_len < expected) {
-            return ZPSE_TRUNCATED;
-        }
-        if (payload_len != expected) {
-            return ZPSE_BAD_ARG;
+        rc = flat_check_payload_len(payload_len, expected);
+        if (rc != ZPSE_OK) {
+            return rc;
         }
 #if ZPSE_FLAT_HAVE_AVX2 && ZPSE_FLAT_AVX2
         if (n >= 32u &&
@@ -297,11 +307,9 @@ int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
             return ZPSE_BAD_ARG;
         }
         expected = 16u + ((n + 1u) >> 1);
-        if (payload_len < expected) {
-            return ZPSE_TRUNCATED;
-        }
-        if (payload_len != expected) {
-            return ZPSE_BAD_ARG;
+        rc = flat_check_payload_len(payload_len, expected);
+        if (rc != ZPSE_OK) {
+            return rc;
         }
         pal = payload;
         idx = payload + 16u;
@@ -323,11 +331,9 @@ int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
             return ZPSE_BAD_ARG;
         }
         expected = 8u + ((n + 3u) >> 2);
-        if (payload_len < expected) {
-            return ZPSE_TRUNCATED;
-        }
-        if (payload_len != expected) {
-            return ZPSE_BAD_ARG;
+        rc = flat_check_payload_len(payload_len, expected);
+        if (rc != ZPSE_OK) {
+            return rc;
         }
         pal = payload;
         idx = payload + 8u;
@@ -393,11 +399,9 @@ int zpse_flat_decode_ex_ctx(uint8_t codec, uint8_t param,
          * short final group when n is not a multiple of the period. */
         groups = (n + period - 1u) / period;
         expected = 14u + k * groups;
-        if (payload_len < expected) {
-            return ZPSE_TRUNCATED;
-        }
-        if (payload_len != expected) {
-            return ZPSE_BAD_ARG;
+        rc = flat_check_payload_len(payload_len, expected);
+        if (rc != ZPSE_OK) {
+            return rc;
         }
 
         templ = payload + 2u;
