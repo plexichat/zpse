@@ -419,9 +419,14 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
     return ZPSE_OK;
 }
 
+static void zpse_page_header_seal(uint8_t out[16])
+{
+    uint32_t crc = zpse_crc32c(out, 14);
+    zpse_store_u16le(out + 14, (uint16_t)(crc & UINT32_C(0xFFFF)));
+}
+
 void zpse_block_header_serialize_short(uint8_t out[16], const ZpseBlockHeader *h)
 {
-    uint32_t crc;
 
     if (out == 0 || h == 0) {
         return;
@@ -434,8 +439,7 @@ void zpse_block_header_serialize_short(uint8_t out[16], const ZpseBlockHeader *h
     zpse_store_u16le(out + 6, (uint16_t)h->uncompressed_size);
     zpse_store_u16le(out + 8, (uint16_t)h->compressed_block_size);
     zpse_store_u32le(out + 10, h->block_sequence_number);
-    crc = zpse_crc32c(out, 14);
-    zpse_store_u16le(out + 14, (uint16_t)(crc & UINT32_C(0xFFFF)));
+    zpse_page_header_seal(out);
 }
 
 /* The token's envelope is fixed, so the serializer writes the fixed fields
@@ -446,7 +450,6 @@ void zpse_block_header_serialize_short(uint8_t out[16], const ZpseBlockHeader *h
  * reader that guarantees it. */
 void zpse_block_header_serialize_token(uint8_t out[16], const ZpseBlockHeader *h)
 {
-    uint32_t crc;
 
     if (out == 0 || h == 0) {
         return;
@@ -459,8 +462,7 @@ void zpse_block_header_serialize_token(uint8_t out[16], const ZpseBlockHeader *h
     zpse_store_u16le(out + 6, (uint16_t)h->uncompressed_size);
     zpse_store_u16le(out + 8, (uint16_t)ZPSE_BLOCK_HEADER_SIZE_SHORT);
     zpse_store_u32le(out + 10, h->block_sequence_number);
-    crc = zpse_crc32c(out, 14);
-    zpse_store_u16le(out + 14, (uint16_t)(crc & UINT32_C(0xFFFF)));
+    zpse_page_header_seal(out);
 }
 
 /* Mirror of the FLAT parser: the sync and reserved byte are fixed, flags and
@@ -468,7 +470,6 @@ void zpse_block_header_serialize_token(uint8_t out[16], const ZpseBlockHeader *h
  * recomputed over the first fourteen bytes. */
 void zpse_block_header_serialize_flat(uint8_t out[16], const ZpseBlockHeader *h)
 {
-    uint32_t crc;
 
     if (out == 0 || h == 0) {
         return;
@@ -481,8 +482,7 @@ void zpse_block_header_serialize_flat(uint8_t out[16], const ZpseBlockHeader *h)
     zpse_store_u16le(out + 6, (uint16_t)h->uncompressed_size);
     zpse_store_u16le(out + 8, (uint16_t)h->compressed_block_size);
     zpse_store_u32le(out + 10, h->block_sequence_number);
-    crc = zpse_crc32c(out, 14);
-    zpse_store_u16le(out + 14, (uint16_t)(crc & UINT32_C(0xFFFF)));
+    zpse_page_header_seal(out);
 }
 
 /* Mirror of the TEXT parser: the sync and reserved bytes are fixed, flags,
@@ -490,7 +490,6 @@ void zpse_block_header_serialize_flat(uint8_t out[16], const ZpseBlockHeader *h)
  * recomputed over the first fourteen bytes. A size of 65536 is stored as 0. */
 void zpse_block_header_serialize_text(uint8_t out[16], const ZpseBlockHeader *h)
 {
-    uint32_t crc;
     uint16_t nstored;
 
     if (out == 0 || h == 0) {
@@ -507,8 +506,7 @@ void zpse_block_header_serialize_text(uint8_t out[16], const ZpseBlockHeader *h)
     zpse_store_u16le(out + 6, nstored);
     zpse_store_u16le(out + 8, (uint16_t)h->compressed_block_size);
     zpse_store_u32le(out + 10, h->block_sequence_number);
-    crc = zpse_crc32c(out, 14);
-    zpse_store_u16le(out + 14, (uint16_t)(crc & UINT32_C(0xFFFF)));
+    zpse_page_header_seal(out);
 }
 
 void zpse_block_header_serialize(uint8_t out[32], const ZpseBlockHeader *h)
@@ -552,10 +550,7 @@ int zpse_segment_header_parse(ZpseSegmentHeader *out, const uint8_t *buf, uint32
     init_lit = buf[6];
     sflags = buf[7];
 
-    if (tile_count == 0) {
-        return ZPSE_BAD_TILE_SIZE;
-    }
-    if (dec_size == 0) {
+    if (tile_count == 0 || dec_size == 0) {
         return ZPSE_BAD_TILE_SIZE;
     }
     if (sflags != ZPSE_S_LEN_PREFIX) {
@@ -584,7 +579,7 @@ int zpse_transform_meta_parse(ZpseTransformMeta *out, uint8_t transform_id,
                               const uint8_t *buf, uint16_t len,
                               uint8_t segment_count)
 {
-    uint8_t i;
+    uint8_t width, has_seeds;
 
     if (out == 0) {
         return ZPSE_BAD_ARG;
@@ -604,116 +599,7 @@ int zpse_transform_meta_parse(ZpseTransformMeta *out, uint8_t transform_id,
     out->has_seeds = 0;
     memset(out->seeds, 0, sizeof out->seeds);
 
-    switch (transform_id) {
-    case ZPSE_T_RAW_BYTES:
-        if (segment_count != 1) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 0) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 1;
-        return ZPSE_OK;
-    case ZPSE_T_DELTA8:
-    case ZPSE_T_XOR8:
-        if (segment_count != 1) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 1) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 1;
-        out->has_seeds = 1;
-        out->seeds[0] = buf[0];
-        return ZPSE_OK;
-    case ZPSE_T_TRANSPOSE_2:
-        if (segment_count != 2) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 0) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 2;
-        return ZPSE_OK;
-    case ZPSE_T_TRANSPOSE_4:
-        if (segment_count != 4) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 0) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 4;
-        return ZPSE_OK;
-    case ZPSE_T_TRANSPOSE_8:
-        if (segment_count != 8) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 0) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 8;
-        return ZPSE_OK;
-    case ZPSE_T_TRANSPOSE_16:
-        if (segment_count != 16) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 0) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 16;
-        return ZPSE_OK;
-    case ZPSE_T_DELTA_TRANSPOSE_2:
-        if (segment_count != 2) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 2) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 2;
-        out->has_seeds = 1;
-        out->seeds[0] = buf[0];
-        out->seeds[1] = buf[1];
-        return ZPSE_OK;
-    case ZPSE_T_DELTA_TRANSPOSE_4:
-        if (segment_count != 4) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 4) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 4;
-        out->has_seeds = 1;
-        for (i = 0; i < 4; i++) {
-            out->seeds[i] = buf[i];
-        }
-        return ZPSE_OK;
-    case ZPSE_T_DELTA_TRANSPOSE_8:
-        if (segment_count != 8) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 8) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 8;
-        out->has_seeds = 1;
-        for (i = 0; i < 8; i++) {
-            out->seeds[i] = buf[i];
-        }
-        return ZPSE_OK;
-    case ZPSE_T_DELTA_TRANSPOSE_16:
-        if (segment_count != 16) {
-            return ZPSE_BAD_TRANSFORM;
-        }
-        if (len != 16) {
-            return ZPSE_BAD_HEADER;
-        }
-        out->width_W = 16;
-        out->has_seeds = 1;
-        for (i = 0; i < 16; i++) {
-            out->seeds[i] = buf[i];
-        }
-        return ZPSE_OK;
-    case ZPSE_T_STRIDE_TRANSPOSE: {
+    if (transform_id == ZPSE_T_STRIDE_TRANSPOSE) {
         uint8_t w, sflags;
 
         /* segment_count already validated to be in {1,2,4,8,16} */
@@ -722,9 +608,6 @@ int zpse_transform_meta_parse(ZpseTransformMeta *out, uint8_t transform_id,
         }
         w = buf[0];
         sflags = buf[1];
-        if (!zpse_is_valid_segment_count(w)) {
-            return ZPSE_BAD_TRANSFORM;
-        }
         if (w != segment_count) {
             return ZPSE_BAD_TRANSFORM;
         }
@@ -737,7 +620,6 @@ int zpse_transform_meta_parse(ZpseTransformMeta *out, uint8_t transform_id,
             }
             out->width_W = w;
             out->stride_flags = sflags;
-            out->has_seeds = 0;
             return ZPSE_OK;
         }
         /* DELTA flag set: expect 2+W bytes */
@@ -747,12 +629,65 @@ int zpse_transform_meta_parse(ZpseTransformMeta *out, uint8_t transform_id,
         out->width_W = w;
         out->stride_flags = sflags;
         out->has_seeds = 1;
-        for (i = 0; i < w; i++) {
-            out->seeds[i] = buf[2 + i];
-        }
+        memcpy(out->seeds, buf + 2, w);
         return ZPSE_OK;
     }
+
+    switch (transform_id) {
+    case ZPSE_T_RAW_BYTES:
+        width = 1u;
+        has_seeds = 0u;
+        break;
+    case ZPSE_T_DELTA8:
+    case ZPSE_T_XOR8:
+        width = 1u;
+        has_seeds = 1u;
+        break;
+    case ZPSE_T_TRANSPOSE_2:
+        width = 2u;
+        has_seeds = 0u;
+        break;
+    case ZPSE_T_TRANSPOSE_4:
+        width = 4u;
+        has_seeds = 0u;
+        break;
+    case ZPSE_T_TRANSPOSE_8:
+        width = 8u;
+        has_seeds = 0u;
+        break;
+    case ZPSE_T_TRANSPOSE_16:
+        width = 16u;
+        has_seeds = 0u;
+        break;
+    case ZPSE_T_DELTA_TRANSPOSE_2:
+        width = 2u;
+        has_seeds = 1u;
+        break;
+    case ZPSE_T_DELTA_TRANSPOSE_4:
+        width = 4u;
+        has_seeds = 1u;
+        break;
+    case ZPSE_T_DELTA_TRANSPOSE_8:
+        width = 8u;
+        has_seeds = 1u;
+        break;
+    case ZPSE_T_DELTA_TRANSPOSE_16:
+        width = 16u;
+        has_seeds = 1u;
+        break;
     default:
         return ZPSE_BAD_TRANSFORM;
     }
+    if (segment_count != width) {
+        return ZPSE_BAD_TRANSFORM;
+    }
+    if (len != (has_seeds ? (uint16_t)width : 0u)) {
+        return ZPSE_BAD_HEADER;
+    }
+    out->width_W = width;
+    if (has_seeds) {
+        out->has_seeds = 1;
+        memcpy(out->seeds, buf, width);
+    }
+    return ZPSE_OK;
 }

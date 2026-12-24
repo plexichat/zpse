@@ -431,9 +431,6 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
             }
         }
         distinct = next_code;
-        if (distinct > (1u << w)) {
-            return rp_decline(out, out_cap);
-        }
     }
 
     if (p != needed) {
