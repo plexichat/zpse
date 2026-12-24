@@ -41,77 +41,134 @@ uint32_t zpse_block_header_size(const uint8_t *buf, uint32_t len)
     return 0u;
 }
 
-/* The 16-byte page header: [sync][flags][transform][segcount][meta8]
+/* The four 16-byte page forms share one envelope: [sync][flags][b3][b4][b5]
+ * [uncomp16][comp16][seq32][crc16]. The reader validates the length, sync and
+ * CRC16 once; each form then checks the three form bytes and flags and fills
+ * the parsed header through the same helper. */
+typedef struct ZpsePageEnvelope {
+    uint8_t flags;
+    uint8_t b3, b4, b5;
+    uint32_t uncomp, comp, seq;
+    uint16_t crc;
+} ZpsePageEnvelope;
+
+static int zpse_page_envelope_read(const uint8_t *buf, uint32_t len,
+                                   uint16_t sync, ZpsePageEnvelope *env)
+{
+    uint16_t stored, calc;
+
+    if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
+        return ZPSE_TRUNCATED;
+    }
+    if (zpse_load_u16le(buf + 0) != sync) {
+        return ZPSE_BAD_HEADER;
+    }
+    env->flags = buf[2];
+    env->b3 = buf[3];
+    env->b4 = buf[4];
+    env->b5 = buf[5];
+    env->uncomp = (uint32_t)zpse_load_u16le(buf + 6);
+    env->comp = (uint32_t)zpse_load_u16le(buf + 8);
+    env->seq = zpse_load_u32le(buf + 10);
+    stored = zpse_load_u16le(buf + 14);
+    calc = (uint16_t)(zpse_crc32c(buf, 14) & UINT32_C(0xFFFF));
+    if (calc != stored) {
+        return ZPSE_BAD_HEADER_CRC;
+    }
+    env->crc = stored;
+    return ZPSE_OK;
+}
+
+/* One flag rule for every header form: bits outside `allowed` are refused,
+ * and every bit in `required` must be set. */
+static int zpse_block_flags_check(uint8_t flags, uint8_t required,
+                                  uint8_t allowed, int refused_status)
+{
+    if ((flags & (uint8_t)~allowed) != 0u) {
+        return refused_status;
+    }
+    if ((flags & required) != required) {
+        return ZPSE_BAD_HEADER;
+    }
+    return ZPSE_OK;
+}
+
+/* ZpseTransformMeta holds at most 16 seed bytes and no legal transform needs
+ * more; a larger declaration would only drive an OOB access later. */
+static int zpse_block_meta_check(uint8_t flags, uint16_t meta_size)
+{
+    if (meta_size > 16u) {
+        return ZPSE_BAD_HEADER;
+    }
+    if (((flags & ZPSE_B_HAS_META) != 0u) != (meta_size > 0u)) {
+        return ZPSE_BAD_HEADER;
+    }
+    return ZPSE_OK;
+}
+
+static void zpse_page_header_fill(ZpseBlockHeader *out, uint16_t sync,
+                                  const ZpsePageEnvelope *env, uint32_t uncomp,
+                                  uint8_t tid, uint8_t scount, uint16_t meta)
+{
+    out->sync = sync;
+    out->block_version = ZPSE_BLOCK_VERSION;
+    out->block_flags = env->flags;
+    out->uncompressed_size = uncomp;
+    out->compressed_block_size = env->comp;
+    out->transform_id = tid;
+    out->segment_count = scount;
+    out->transform_meta_size = meta;
+    out->tile_size = (uint16_t)ZPSE_TILE_SIZE;
+    out->predictor_profile = 0u;
+    out->reserved0 = 0u;
+    out->block_sequence_number = env->seq;
+    out->decoded_crc32c = 0u;
+    out->header_crc32c = env->crc;
+    out->header_size = (uint8_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
+}
+
+/* The 16-byte short page header: [sync][flags][transform][segcount][meta8]
  * [uncomp16][comp16][seq32][crc16]. Everything the long header carries that
  * is not here is fixed by the format (version, tile size, predictor profile,
  * reserved), and a payload CRC has nowhere to live, so a block that wants
  * one is written long. */
 static int zpse_block_header_parse_short(ZpseBlockHeader *out,
-                                         const uint8_t *buf)
+                                         const uint8_t *buf, uint32_t len)
 {
-    uint8_t flags, tid, scount, meta8;
-    uint32_t uncomp, comp, seq;
-    uint16_t stored, calc;
+    ZpsePageEnvelope env;
+    int rc;
 
-    flags = buf[2];
-    tid = buf[3];
-    scount = buf[4];
-    meta8 = buf[5];
-    uncomp = (uint32_t)zpse_load_u16le(buf + 6);
-    comp = (uint32_t)zpse_load_u16le(buf + 8);
-    seq = zpse_load_u32le(buf + 10);
-    stored = zpse_load_u16le(buf + 14);
-    calc = (uint16_t)(zpse_crc32c(buf, 14) & UINT32_C(0xFFFF));
-
-    if (calc != stored) {
-        return ZPSE_BAD_HEADER_CRC;
+    rc = zpse_page_envelope_read(buf, len, ZPSE_BLOCK_SYNC_SHORT, &env);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    if ((flags & ZPSE_B_CRC) != 0u) {
-        return ZPSE_UNSUPPORTED_FEATURE;
+    rc = zpse_block_flags_check(env.flags, (uint8_t)ZPSE_B_RESET,
+                                (uint8_t)~(ZPSE_B_CRC |
+                                           ZPSE_B_RESERVED_MASK),
+                                ZPSE_UNSUPPORTED_FEATURE);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    if ((flags & ZPSE_B_RESET) == 0u) {
+    rc = zpse_block_meta_check(env.flags, env.b5);
+    if (rc != ZPSE_OK) {
+        return rc;
+    }
+    if (!zpse_block_form_valid(env.flags)) {
         return ZPSE_BAD_HEADER;
     }
-    if (((flags & ZPSE_B_HAS_META) != 0u) != (meta8 > 0u)) {
-        return ZPSE_BAD_HEADER;
-    }
-    /* ZpseTransformMeta holds at most 16 seed bytes and no legal transform
-     * needs more; a larger declaration would only drive an OOB access later. */
-    if (meta8 > 16u) {
-        return ZPSE_BAD_HEADER;
-    }
-    if ((flags & ZPSE_B_RESERVED_MASK) != 0u) {
-        return ZPSE_UNSUPPORTED_FEATURE;
-    }
-    if (!zpse_block_form_valid(flags)) {
-        return ZPSE_BAD_HEADER;
-    }
-    if (uncomp < (uint32_t)ZPSE_MIN_BLOCK_SIZE ||
-        uncomp > (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+    if (env.uncomp < (uint32_t)ZPSE_MIN_BLOCK_SIZE ||
+        env.uncomp > (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
-    if (comp < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
+    if (env.comp < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
-    if (tid > 11u || !zpse_is_valid_segment_count(scount)) {
+    if (env.b3 > 11u || !zpse_is_valid_segment_count(env.b4)) {
         return ZPSE_BAD_TRANSFORM;
     }
 
-    out->sync = ZPSE_BLOCK_SYNC_SHORT;
-    out->block_version = ZPSE_BLOCK_VERSION;
-    out->block_flags = flags;
-    out->uncompressed_size = uncomp;
-    out->compressed_block_size = comp;
-    out->transform_id = tid;
-    out->segment_count = scount;
-    out->transform_meta_size = (uint16_t)meta8;
-    out->tile_size = (uint16_t)ZPSE_TILE_SIZE;
-    out->predictor_profile = 0u;
-    out->reserved0 = 0u;
-    out->block_sequence_number = seq;
-    out->decoded_crc32c = 0u;
-    out->header_crc32c = stored;
-    out->header_size = (uint8_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
+    zpse_page_header_fill(out, ZPSE_BLOCK_SYNC_SHORT, &env, env.uncomp,
+                          env.b3, env.b4, env.b5);
     return ZPSE_OK;
 }
 
@@ -124,63 +181,37 @@ static int zpse_block_header_parse_short(ZpseBlockHeader *out,
 int zpse_block_token_build(ZpseBlockHeader *out, const uint8_t *buf,
                            uint32_t len)
 {
-    uint8_t flags, scount, meta8;
-    uint32_t uncomp, comp, seq;
-    uint16_t stored, calc;
+    ZpsePageEnvelope env;
+    int rc;
 
     if (out == 0 || buf == 0) {
         return ZPSE_BAD_ARG;
     }
-    if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-        return ZPSE_TRUNCATED;
-    }
-    if (zpse_load_u16le(buf + 0) != (uint16_t)ZPSE_BLOCK_SYNC_TOKEN) {
-        return ZPSE_BAD_HEADER;
-    }
-
-    flags = buf[2];
-    scount = buf[4];
-    meta8 = buf[5];
-    uncomp = (uint32_t)zpse_load_u16le(buf + 6);
-    comp = (uint32_t)zpse_load_u16le(buf + 8);
-    seq = zpse_load_u32le(buf + 10);
-    stored = zpse_load_u16le(buf + 14);
-    calc = (uint16_t)(zpse_crc32c(buf, 14) & UINT32_C(0xFFFF));
-
-    if (calc != stored) {
-        return ZPSE_BAD_HEADER_CRC;
+    rc = zpse_page_envelope_read(buf, len, ZPSE_BLOCK_SYNC_TOKEN, &env);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
     /* RAW and RESET are required-1 bits and LAST is the only optional one;
      * every other bit names a form or a feature this header has no room for.
      * The fixed fields (segcount, meta, comp) are checked here as well as
      * being forced by the serializer, so a hand-built token is held to the
      * exact same envelope. */
-    if ((flags & (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET)) !=
-            (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET) ||
-        (flags & (uint8_t)(ZPSE_B_CRC | ZPSE_B_HAS_META | ZPSE_B_LZ |
-                           ZPSE_B_LZ_TILE | ZPSE_B_HUF |
-                           ZPSE_B_RESERVED_MASK)) != 0u ||
-        scount != 1u || meta8 != 0u ||
-        comp != (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT ||
-        uncomp < (uint32_t)ZPSE_MIN_BLOCK_SIZE ||
-        uncomp > ZPSE_MAX_BLOCK_SIZE) {
+    rc = zpse_block_flags_check(env.flags,
+                                (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET),
+                                (uint8_t)(ZPSE_B_RAW | ZPSE_B_RESET |
+                                          ZPSE_B_LAST),
+                                ZPSE_BAD_HEADER);
+    if (rc != ZPSE_OK) {
+        return rc;
+    }
+    if (env.b4 != 1u || env.b5 != 0u ||
+        env.comp != (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT ||
+        env.uncomp < (uint32_t)ZPSE_MIN_BLOCK_SIZE ||
+        env.uncomp > ZPSE_MAX_BLOCK_SIZE) {
         return ZPSE_BAD_HEADER;
     }
-    out->sync = ZPSE_BLOCK_SYNC_TOKEN;
-    out->block_version = ZPSE_BLOCK_VERSION;
-    out->block_flags = flags;
-    out->uncompressed_size = uncomp;
-    out->compressed_block_size = comp;
-    out->transform_id = buf[3]; /* the fill value */
-    out->segment_count = 1u;
-    out->transform_meta_size = 0u;
-    out->tile_size = (uint16_t)ZPSE_TILE_SIZE;
-    out->predictor_profile = 0u;
-    out->reserved0 = 0u;
-    out->block_sequence_number = seq;
-    out->decoded_crc32c = 0u;
-    out->header_crc32c = stored;
-    out->header_size = (uint8_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
+    zpse_page_header_fill(out, ZPSE_BLOCK_SYNC_TOKEN, &env, env.uncomp,
+                          env.b3, 1u, 0u);
     return ZPSE_OK;
 }
 
@@ -192,72 +223,42 @@ int zpse_block_token_build(ZpseBlockHeader *out, const uint8_t *buf,
 int zpse_block_header_parse_flat(ZpseBlockHeader *out, const uint8_t *buf,
                                  uint32_t len)
 {
-    uint8_t flags, codec, param, reserved;
-    uint32_t uncomp, comp, seq;
-    uint16_t stored, calc;
+    ZpsePageEnvelope env;
+    int rc;
 
     if (out == 0 || buf == 0) {
         return ZPSE_BAD_ARG;
     }
-    if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-        return ZPSE_TRUNCATED;
+    rc = zpse_page_envelope_read(buf, len, ZPSE_BLOCK_SYNC_FLAT, &env);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    if (zpse_load_u16le(buf + 0) != (uint16_t)ZPSE_BLOCK_SYNC_FLAT) {
-        return ZPSE_BAD_HEADER;
-    }
-
-    flags = buf[2];
-    codec = buf[3];
-    param = buf[4];
-    reserved = buf[5];
-    uncomp = (uint32_t)zpse_load_u16le(buf + 6);
-    comp = (uint32_t)zpse_load_u16le(buf + 8);
-    seq = zpse_load_u32le(buf + 10);
-    stored = zpse_load_u16le(buf + 14);
-    calc = (uint16_t)(zpse_crc32c(buf, 14) & UINT32_C(0xFFFF));
-
-    if (calc != stored) {
-        return ZPSE_BAD_HEADER_CRC;
-    }
-    if (reserved != 0u) {
+    if (env.b5 != 0u) {
         return ZPSE_BAD_HEADER;
     }
     /* RESET is the only required-1 bit and LAST the only optional one; every
      * other bit names a form or feature this header has no room for. */
-    if ((flags & (uint8_t)ZPSE_B_RESET) == 0u ||
-        (flags & (uint8_t)(ZPSE_B_RAW | ZPSE_B_CRC | ZPSE_B_HAS_META |
-                           ZPSE_B_LZ | ZPSE_B_LZ_TILE | ZPSE_B_HUF |
-                           ZPSE_B_RESERVED_MASK)) != 0u) {
-        return ZPSE_BAD_HEADER;
+    rc = zpse_block_flags_check(env.flags, (uint8_t)ZPSE_B_RESET,
+                                (uint8_t)(ZPSE_B_RESET | ZPSE_B_LAST),
+                                ZPSE_BAD_HEADER);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    if (codec > (uint8_t)ZPSE_FLAT_SUBLELANE) {
+    if (env.b3 > (uint8_t)ZPSE_FLAT_SUBLELANE) {
         return ZPSE_BAD_TRANSFORM;
     }
-    if (comp < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
+    if (env.comp < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
-    if (uncomp < (uint32_t)ZPSE_MIN_BLOCK_SIZE ||
-        uncomp > (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
+    if (env.uncomp < (uint32_t)ZPSE_MIN_BLOCK_SIZE ||
+        env.uncomp > (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
 
-    out->sync = ZPSE_BLOCK_SYNC_FLAT;
-    out->block_version = ZPSE_BLOCK_VERSION;
-    out->block_flags = flags;
-    out->uncompressed_size = uncomp;
-    out->compressed_block_size = comp;
-    out->transform_id = codec;
     /* A FLAT payload has no segment directory; 1 is the minimal legal count
      * (as for a token) and the flat decoder does not consult it. */
-    out->segment_count = 1u;
-    out->transform_meta_size = (uint16_t)param;
-    out->tile_size = (uint16_t)ZPSE_TILE_SIZE;
-    out->predictor_profile = 0u;
-    out->reserved0 = 0u;
-    out->block_sequence_number = seq;
-    out->decoded_crc32c = 0u;
-    out->header_crc32c = stored;
-    out->header_size = (uint8_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
+    zpse_page_header_fill(out, ZPSE_BLOCK_SYNC_FLAT, &env, env.uncomp,
+                          env.b3, 1u, env.b4);
     return ZPSE_OK;
 }
 
@@ -269,63 +270,36 @@ int zpse_block_header_parse_flat(ZpseBlockHeader *out, const uint8_t *buf,
 int zpse_block_header_parse_text(ZpseBlockHeader *out, const uint8_t *buf,
                                  uint32_t len)
 {
-    uint8_t flags;
-    uint16_t nstored;
-    uint32_t uncomp, comp, seq;
-    uint16_t stored, calc;
+    ZpsePageEnvelope env;
+    uint32_t uncomp;
+    int rc;
 
     if (out == 0 || buf == 0) {
         return ZPSE_BAD_ARG;
     }
-    if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-        return ZPSE_TRUNCATED;
+    rc = zpse_page_envelope_read(buf, len, ZPSE_BLOCK_SYNC_TEXT, &env);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    if (zpse_load_u16le(buf + 0) != (uint16_t)ZPSE_BLOCK_SYNC_TEXT) {
-        return ZPSE_BAD_HEADER;
-    }
-
-    flags = buf[2];
-    nstored = zpse_load_u16le(buf + 6);
-    comp = (uint32_t)zpse_load_u16le(buf + 8);
-    seq = zpse_load_u32le(buf + 10);
-    stored = zpse_load_u16le(buf + 14);
-    calc = (uint16_t)(zpse_crc32c(buf, 14) & UINT32_C(0xFFFF));
-
-    if (calc != stored) {
-        return ZPSE_BAD_HEADER_CRC;
-    }
-    if (buf[3] != 0u || buf[4] != 0u || buf[5] != 0u) {
+    if (env.b3 != 0u || env.b4 != 0u || env.b5 != 0u) {
         return ZPSE_BAD_HEADER;
     }
     /* RESET is the only required-1 bit and LAST the only optional one; every
      * other bit names a form or feature this header has no room for. */
-    if ((flags & (uint8_t)ZPSE_B_RESET) == 0u ||
-        (flags & (uint8_t)(ZPSE_B_RAW | ZPSE_B_CRC | ZPSE_B_HAS_META |
-                           ZPSE_B_LZ | ZPSE_B_LZ_TILE | ZPSE_B_HUF |
-                           ZPSE_B_RESERVED_MASK)) != 0u) {
-        return ZPSE_BAD_HEADER;
+    rc = zpse_block_flags_check(env.flags, (uint8_t)ZPSE_B_RESET,
+                                (uint8_t)(ZPSE_B_RESET | ZPSE_B_LAST),
+                                ZPSE_BAD_HEADER);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    if (comp < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
+    if (env.comp < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
     /* On the wire n is 16-bit: 0 is legal and spells 65536, not an error. */
-    uncomp = (nstored == 0u) ? UINT32_C(65536) : (uint32_t)nstored;
+    uncomp = (env.uncomp == 0u) ? UINT32_C(65536) : env.uncomp;
 
-    out->sync = ZPSE_BLOCK_SYNC_TEXT;
-    out->block_version = ZPSE_BLOCK_VERSION;
-    out->block_flags = flags;
-    out->uncompressed_size = uncomp;
-    out->compressed_block_size = comp;
-    out->transform_id = 0u;
-    out->segment_count = 1u;
-    out->transform_meta_size = 0u;
-    out->tile_size = (uint16_t)ZPSE_TILE_SIZE;
-    out->predictor_profile = 0u;
-    out->reserved0 = 0u;
-    out->block_sequence_number = seq;
-    out->decoded_crc32c = 0u;
-    out->header_crc32c = stored;
-    out->header_size = (uint8_t)ZPSE_BLOCK_HEADER_SIZE_SHORT;
+    zpse_page_header_fill(out, ZPSE_BLOCK_SYNC_TEXT, &env, uncomp,
+                          0u, 1u, 0u);
     return ZPSE_OK;
 }
 
@@ -341,7 +315,7 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
     uint32_t seq;
     uint32_t dec_crc;
     uint32_t stored_crc, calc_crc;
-    int has_meta;
+    int rc;
 
     if (out == 0 || buf == 0) {
         return ZPSE_BAD_ARG;
@@ -350,9 +324,8 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
         return ZPSE_TRUNCATED;
     }
 
-    /* One sync load selects the header form and its length. Caching it here
-     * avoids re-reading the first two bytes through the size helper and the
-     * chain of form tests; the per-form parsers below are unchanged. */
+    /* One sync load selects the header form. The four page forms share the
+     * 16-byte envelope reader and CRC check; the long header is parsed below. */
     sync = zpse_load_u16le(buf + 0);
     switch (sync) {
     case ZPSE_BLOCK_SYNC_TOKEN:
@@ -362,10 +335,7 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
     case ZPSE_BLOCK_SYNC_TEXT:
         return zpse_block_header_parse_text(out, buf, len);
     case ZPSE_BLOCK_SYNC_SHORT:
-        if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-            return ZPSE_TRUNCATED;
-        }
-        return zpse_block_header_parse_short(out, buf);
+        return zpse_block_header_parse_short(out, buf, len);
     case ZPSE_BLOCK_SYNC:
         if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE) {
             return ZPSE_TRUNCATED;
@@ -417,20 +387,15 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
     if (r0 != 0) {
         return ZPSE_UNSUPPORTED_FEATURE;
     }
-    /* ZpseTransformMeta holds at most 16 seed bytes and no legal transform
-     * needs more; a larger declaration would only drive an OOB access later. */
-    if (meta_size > 16u) {
-        return ZPSE_BAD_HEADER;
+    rc = zpse_block_meta_check(flags, meta_size);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
-    has_meta = (meta_size > 0) ? 1 : 0;
-    if (((flags & ZPSE_B_HAS_META) != 0) != has_meta) {
-        return ZPSE_BAD_HEADER;
-    }
-    if ((flags & ZPSE_B_RESET) == 0) {
-        return ZPSE_BAD_HEADER; /* required-1 bit, cf. HAS_META agreement */
-    }
-    if ((flags & ZPSE_B_RESERVED_MASK) != 0) {
-        return ZPSE_UNSUPPORTED_FEATURE;
+    rc = zpse_block_flags_check(flags, (uint8_t)ZPSE_B_RESET,
+                                (uint8_t)~ZPSE_B_RESERVED_MASK,
+                                ZPSE_UNSUPPORTED_FEATURE);
+    if (rc != ZPSE_OK) {
+        return rc;
     }
     if (!zpse_block_form_valid(flags)) {
         return ZPSE_BAD_HEADER;
