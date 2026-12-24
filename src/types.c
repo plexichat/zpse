@@ -356,19 +356,10 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
     sync = zpse_load_u16le(buf + 0);
     switch (sync) {
     case ZPSE_BLOCK_SYNC_TOKEN:
-        if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-            return ZPSE_TRUNCATED;
-        }
         return zpse_block_token_build(out, buf, len);
     case ZPSE_BLOCK_SYNC_FLAT:
-        if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-            return ZPSE_TRUNCATED;
-        }
         return zpse_block_header_parse_flat(out, buf, len);
     case ZPSE_BLOCK_SYNC_TEXT:
-        if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-            return ZPSE_TRUNCATED;
-        }
         return zpse_block_header_parse_text(out, buf, len);
     case ZPSE_BLOCK_SYNC_SHORT:
         if (len < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
@@ -398,9 +389,6 @@ int zpse_block_header_parse(ZpseBlockHeader *out, const uint8_t *buf, uint32_t l
     dec_crc = zpse_load_u32le(buf + 24);
     stored_crc = zpse_load_u32le(buf + 28);
 
-    if (sync != ZPSE_BLOCK_SYNC) {
-        return ZPSE_BAD_HEADER;
-    }
     if (ver != ZPSE_BLOCK_VERSION) {
         return ZPSE_BAD_VERSION;
     }
@@ -647,7 +635,6 @@ int zpse_transform_meta_parse(ZpseTransformMeta *out, uint8_t transform_id,
     }
 
     out->transform_id = transform_id;
-    out->width_W = 1;
     out->stride_flags = 0;
     out->has_seeds = 0;
     memset(out->seeds, 0, sizeof out->seeds);

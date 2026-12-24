@@ -68,18 +68,12 @@ static int zpse_frame_short_header(const uint8_t *in, uint32_t avail,
     if (bh.compressed_block_size < (uint32_t)bh.header_size) {
         return ZPSE_BAD_BLOCK_SIZE;
     }
-    if (sync == (uint16_t)ZPSE_BLOCK_SYNC_FLAT &&
+    if ((sync == (uint16_t)ZPSE_BLOCK_SYNC_FLAT ||
+         sync == (uint16_t)ZPSE_BLOCK_SYNC_TEXT) &&
         bh.compressed_block_size == (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-        /* FLAT has no empty payload: the probe refuses comp == header_size
-         * as BAD_BLOCK_SIZE. Mirror that status so this fast path returns
-         * exactly what zpse_block_probe would. */
-        return ZPSE_BAD_BLOCK_SIZE;
-    }
-    if (sync == (uint16_t)ZPSE_BLOCK_SYNC_TEXT &&
-        bh.compressed_block_size == (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-        /* TEXT has no empty payload: the probe refuses comp == header_size
-         * as BAD_BLOCK_SIZE. Mirror that status so this fast path returns
-         * exactly what zpse_block_probe would. */
+        /* FLAT and TEXT have no empty payload: the probe refuses
+         * comp == header_size as BAD_BLOCK_SIZE. Mirror that status so this
+         * fast path returns exactly what zpse_block_probe would. */
         return ZPSE_BAD_BLOCK_SIZE;
     }
     if (avail < bh.compressed_block_size) {

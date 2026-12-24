@@ -322,9 +322,6 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
         }
     }
     w = rp_width_from_distinct(distinct);
-    if (w > 7) {
-        return rp_decline(out, out_cap); /* impossible for a 7-bit alphabet, defensive */
-    }
     map16 = (w <= 4);
     map_bytes = map16 ? RP_MAP16_BYTES : RP_MAP128_BYTES;
     payload_off = (size_t)RP_OFF_MAP + map_bytes;
