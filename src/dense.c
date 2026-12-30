@@ -170,21 +170,6 @@ static void dense_exclusion_map(uint8_t *out, uint32_t n, uint8_t fill)
     }
 }
 
-static unsigned dense_ctz(unsigned w)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    return (unsigned)__builtin_ctz(w);
-#else
-    unsigned n = 0u;
-
-    while ((w & 1u) == 0u) {
-        w >>= 1;
-        n++;
-    }
-    return n;
-#endif
-}
-
 /* Number of set bits in a dense bitmap of `need` bytes.
  *
  * SWAR over four bytes at a time rather than a bit-scan per byte: a
@@ -231,7 +216,7 @@ static uint32_t dense_bitmap_next(const uint8_t *bits, uint32_t nt,
         unsigned w = (unsigned)bits[byte_i] >> (p & 7u);
 
         if (w != 0u) {
-            return p + (uint32_t)dense_ctz(w);
+            return p + (uint32_t)zpse_ctz32(w);
         }
         p = (byte_i + 1u) << 3;
     }

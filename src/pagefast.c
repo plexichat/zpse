@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "zpse/bits.h" /* zpse_ctz32 */
 #include "zpse/hot.h"
 #include "zpse/vector.h"
 
@@ -28,18 +29,6 @@
 
 #if ZPSE_PF_HAVE_AVX2
 #include <immintrin.h>
-#endif
-
-#if defined(__GNUC__) || defined(__clang__)
-#define ZPSE_PF_CTZ32(x) ((uint32_t)__builtin_ctz(x))
-#else
-static uint32_t pf_ctz32(uint32_t x)
-{
-    uint32_t c = 0u;
-    while ((x & 1u) == 0u) { x >>= 1; c++; }
-    return c;
-}
-#define ZPSE_PF_CTZ32(x) pf_ctz32(x)
 #endif
 
 /* The one accumulator block both kernels fill. The scalar kernel writes the
@@ -328,7 +317,7 @@ static ZPSE_PF_AVX2 void pf_classify_avx2(const uint8_t *in, uint32_t n,
             if (mask != 0u) {
                 _mm256_storeu_si256((__m256i *)(void *)buf, v);
                 while (mask != 0u && a->alpha_over == 0u) {
-                    uint8_t val = buf[ZPSE_PF_CTZ32(mask)];
+                    uint8_t val = buf[zpse_ctz32(mask)];
 
                     bits = pf_bits_set(bits, val);
                     pf_record(a, val);

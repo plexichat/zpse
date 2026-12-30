@@ -1,4 +1,5 @@
 #include "zpse/crc32c.h"
+#include "zpse/bits.h"    /* zpse_ctz32 */
 #include "zpse/vector.h" /* ZPSE_CPU_CAPS_FAST(): process-wide CPUID cache */
 
 #include <string.h>
@@ -490,24 +491,6 @@ static int zpse_crc32c_hw_present(void)
  * conditional apply loop costs anything, and every worker sees the same
  * immutable operators.
  */
-#if defined(_MSC_VER)
-#include <intrin.h> /* _BitScanForward, used by zpse_crc32c_ctz32 below */
-#endif
-
-/* Index of the lowest set bit of a nonzero word. Every caller loops only
- * while vec != 0, so neither intrinsic is ever asked about zero. */
-static unsigned zpse_crc32c_ctz32(uint32_t x)
-{
-#if defined(_MSC_VER)
-    unsigned long index;
-
-    _BitScanForward(&index, (unsigned long)x);
-    return (unsigned)index;
-#else
-    return (unsigned)__builtin_ctz(x);
-#endif
-}
-
 static uint32_t zpse_crc32c_gf2_times(const uint32_t mat[32], uint32_t vec)
 {
     uint32_t sum = 0u;
@@ -516,7 +499,7 @@ static uint32_t zpse_crc32c_gf2_times(const uint32_t mat[32], uint32_t vec)
      * so walking the set bits low-to-high selects exactly the same rows as
      * the old shift-and-test loop (and gives a bit-identical result). */
     while (vec != 0u) {
-        sum ^= mat[zpse_crc32c_ctz32(vec)];
+        sum ^= mat[zpse_ctz32(vec)];
         vec &= vec - 1u;
     }
     return sum;

@@ -8,6 +8,10 @@
 #include <stdint.h>
 #include <string.h>
 
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
+
 static inline uint16_t zpse_load_u16le(const uint8_t *p) {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
@@ -62,7 +66,11 @@ static inline uint32_t zpse_ceil_log2_u32(uint32_t x) {
 /* Index of the lowest set bit. `w` MUST be non-zero (the callers walk a
  * bitmask with `w &= w - 1`, so every iteration has one). */
 static inline uint32_t zpse_ctz32(uint32_t w) {
-#if defined(__GNUC__) || defined(__clang__)
+#if defined(_MSC_VER)
+    unsigned long index;
+    _BitScanForward(&index, (unsigned long)w);
+    return (uint32_t)index;
+#elif defined(__GNUC__) || defined(__clang__)
     return (uint32_t)__builtin_ctz(w);
 #else
     uint32_t c = 0;
