@@ -1,6 +1,6 @@
 /* Randomized differential corpus.
  *
- * tests/test_parity.c pins the encoder's OUTPUT over a fixed list of
+ * tests/suites/test_parity.c pins the encoder's OUTPUT over a fixed list of
  * patterns; this suite attacks the same invariant from the other side, over
  * thousands of shapes and sizes instead of dozens. It is built several ways
  * by tests/run.sh / run.ps1 and the printed summary line must be identical

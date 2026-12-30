@@ -1020,8 +1020,8 @@ uint32_t zpse_crc32c_finish(uint32_t crc)
  * instead of a 64 KiB pass over bytes the decoder just wrote.
  *
  * The shifts are byte-granular, so the same routine covers any n a size_t
- * can hold (a block is at most 64 KiB; the wider case just costs a few
- * more applies). */
+ * can hold (a block is at most ZPSE_MAX_BLOCK_SIZE, 256 KiB; the wider case
+ * just costs a few more applies). */
 uint32_t zpse_crc32c_repeat(uint8_t b, size_t n)
 {
     uint32_t pw[65]; /* pw[j] = CRC of 2^j copies of b */
