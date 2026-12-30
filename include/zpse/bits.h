@@ -55,6 +55,15 @@ static inline unsigned zpse_load_bits(const uint8_t *p, uint32_t bitpos,
     return v & ((1u << w) - 1u);
 }
 
+/* Branch-free SWAR population count of a 32-bit word. Kept inline so
+ * builds without -mpopcnt avoid a libgcc popcount call. */
+static inline uint32_t zpse_popcount32_swar(uint32_t w) {
+    w = w - ((w >> 1) & UINT32_C(0x55555555));
+    w = (w & UINT32_C(0x33333333)) + ((w >> 2) & UINT32_C(0x33333333));
+    w = (w + (w >> 4)) & UINT32_C(0x0F0F0F0F);
+    return (w * UINT32_C(0x01010101)) >> 24;
+}
+
 /* ceil(log2(x)) for x >= 1, small values (palette widths). */
 static inline uint32_t zpse_ceil_log2_u32(uint32_t x) {
     uint32_t b = 0;

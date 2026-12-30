@@ -2278,18 +2278,6 @@ static ZPSE_PS_AVX2 uint32_t seg_alphabet_first_outside_avx2(
 #endif /* ZPSE_PS_HAVE_AVX2 */
 
 #if ZPSE_PS_HAVE_AVX2
-/* SWAR population count (same idiom as mask.c): __builtin_popcount lowers
- * to a libgcc call unless the whole build has -mpopcnt, which this
- * portable codebase does not. It lives inside the kernel guard because
- * the vector fold is its only caller (see ZPSE_AVX2_ABI_OK). */
-static uint32_t seg_pop32(uint32_t w)
-{
-    w = w - ((w >> 1) & 0x55555555u);
-    w = (w & 0x33333333u) + ((w >> 2) & 0x33333333u);
-    w = (w + (w >> 4)) & 0x0F0F0F0Fu;
-    return (w * 0x01010101u) >> 24;
-}
-
 /* One compare and one movemask per 32 values of the presence array: the
  * complement of its movemask against zero has a one exactly where a value
  * occurred, which is the word of `bits` for those 32 values. */
@@ -2305,7 +2293,7 @@ static ZPSE_PS_AVX2 uint32_t seg_pres_fold_avx2(const uint8_t *pres,
             (const __m256i *)(const void *)(pres + w * 32u));
 
         bits[w] = (uint32_t)~_mm256_movemask_epi8(_mm256_cmpeq_epi8(q, z));
-        n += seg_pop32(bits[w]);
+        n += zpse_popcount32_swar(bits[w]);
     }
     return n;
 }

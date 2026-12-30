@@ -1346,18 +1346,6 @@ static int tile_popcount64(uint64_t v)
     return (int)((v * UINT64_C(0x0101010101010101)) >> 56);
 }
 
-/* Number of one bits in a 32-bit word (same idiom as mask.c). */
-static int tile_popcount32(uint32_t w)
-{
-    /* Branch-free SWAR popcount. __builtin_popcount lowers to a libgcc
-     * call (__popcountdi2) unless the whole build is compiled with
-     * -mpopcnt, which this portable codebase is not. */
-    w = w - ((w >> 1) & 0x55555555u);
-    w = (w & 0x33333333u) + ((w >> 2) & 0x33333333u);
-    w = (w + (w >> 4)) & 0x0F0F0F0Fu;
-    return (int)((w * 0x01010101u) >> 24);
-}
-
 /* The distinct-residual count is capped here, and that is exact where it
  * matters: the only consumer of cl->nu is the palette length in
  * tile_res_len(), which rejects the palette outright once nu exceeds 16
@@ -2661,7 +2649,7 @@ static int tile_classify(ZpseLaneState *lanes, const uint8_t *actual,
         uint16_t nu = 0;
 
         for (l = 0; l < 8u; l++)
-            nu = (uint16_t)(nu + (uint16_t)tile_popcount32(cl->seen[l]));
+            nu = (uint16_t)(nu + (uint16_t)(int)zpse_popcount32_swar(cl->seen[l]));
         if (nu > (uint16_t)ZPSE_TILE_NU_CAP) {
             tile_seen_trim(cl->seen, ZPSE_TILE_NU_CAP, nu);
             nu = (uint16_t)ZPSE_TILE_NU_CAP;
@@ -2968,20 +2956,6 @@ static uint16_t tile_res_len(uint8_t res_mode, const ZpseTileClass *cl,
     }
 }
 
-/* SWAR population count, spelled out rather than left to
- * __builtin_popcount: without -mpopcnt GCC turns the builtin into a call to
- * __popcountdi2, and this one runs once or twice per tile, in the encoder's
- * and the pricing path's mode choice. Six instructions inline beat two
- * calls (measured: the pricing path's extra mode choice cost 12-18% of the
- * `random` row through those calls alone). */
-static unsigned tile_pop32(uint32_t w)
-{
-    w = w - ((w >> 1) & 0x55555555u);
-    w = (w & 0x33333333u) + ((w >> 2) & 0x33333333u);
-    w = (w + (w >> 4)) & 0x0F0F0F0Fu;
-    return (unsigned)((w * 0x01010101u) >> 24);
-}
-
 /* Payload bytes ZPSE_M_RUNS needs for this mask: one byte per maximal run
  * of equal bits, where the run sequence starts with a HIT run (an
  * exception at position 0 is a zero-length hit run, which the sequence
@@ -3007,7 +2981,7 @@ static uint32_t tile_mask_runs_len(const uint32_t words[8], uint16_t nt,
 
             keep = (rem >= 32u) ? ~0u : ((1u << rem) - 1u);
         }
-        runs += (uint32_t)tile_pop32(trans & keep);
+        runs += (uint32_t)zpse_popcount32_swar(trans & keep);
         /* The count only grows: once it reaches the length RUNS has to
          * beat, this mask cannot win and the rest of the walk is dead
          * work. A noisy tile bails after a word or two; the clustered

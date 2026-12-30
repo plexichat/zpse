@@ -205,19 +205,6 @@ int zpse_mask_test(const uint32_t words[8], uint16_t pos)
 #include <immintrin.h>
 #endif
 
-#if !ZPSE_MASK_HAVE_SIMD
-/* Branch-free SWAR popcount, kept as the fallback on non-SIMD builds. The
- * builtin lowers to a libgcc call (__popcountdi2) unless the whole build is
- * compiled with -mpopcnt, which this portable codebase is not. */
-static int zpse_mask_popcount32_swar(uint32_t w)
-{
-    w = w - ((w >> 1) & 0x55555555u);
-    w = (w & 0x33333333u) + ((w >> 2) & 0x33333333u);
-    w = (w + (w >> 4)) & 0x0F0F0F0Fu;
-    return (int)((w * 0x01010101u) >> 24);
-}
-#endif
-
 #if ZPSE_MASK_HAVE_POPCNT
 /* One-time CPUID probe, cached exactly like crc32c.c's SSE4.2 probe and
  * vector.c's caps word: CPUID is serialising (microseconds under
@@ -308,7 +295,7 @@ static int zpse_mask_popcount32(uint32_t w)
         return zpse_mask_popcount32_hw(w);
     }
 #endif
-    return zpse_mask_popcount32_swar(w);
+    return (int)zpse_popcount32_swar(w);
 }
 #endif
 
