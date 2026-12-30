@@ -1,12 +1,14 @@
-/* Fixed-width ASCII repack -- self-contained encoder + decoder.
+/* Fixed-width ASCII repack -- encoder + decoder.
  *
- * See include/zpse/repack.h for the wire format and API contract.  This
- * translation unit deliberately depends on nothing but repack.h and the C
- * library so it can be compiled on its own (it is registered in the unity
- * build).  No file I/O, no reliance on other zpse objects.
+ * See include/zpse/repack.h for the wire format and API contract. The w == 7
+ * path is the canonical 8x7 pack shared with TEXT and FLAT7 and calls the one
+ * implementation in tile.c (included in the unity build; a standalone link
+ * of this file must include tile.c too). No file I/O and no heap use.
  */
 
 #include "zpse/repack.h"
+
+#include "zpse/tile.h"
 
 #include <string.h>
 
@@ -32,6 +34,10 @@
 #define RP_HDR_PREFIX  24u /* bytes [0..24) covered by the CRC */
 
 #define RP_SAMPLE 65536u
+/* Whole-buffer calls pack/unpack via the uint32-length ASCII kernels in
+ * chunks that are multiples of 8 until the final chunk (so every chunk starts
+ * on an 8-byte group boundary). */
+#define RP_ASCII_CHUNK 0x7FFFFFF8u
 
 /* ---- little-endian scalar helpers (no external dependency) --------- */
 static void rp_put16(uint8_t *p, uint16_t v)
@@ -134,68 +140,21 @@ static size_t rp_packed_size(size_t n, unsigned w)
 size_t zpse_repack_bound(size_t n)
 {
     /* Worst case: 128-byte map (payload_off 156) and w == 7. */
-    return (size_t)RP_OFF_MAP + RP_MAP128_BYTES + rp_packed_size(n, 7u);
+    size_t overhead = (size_t)RP_OFF_MAP + RP_MAP128_BYTES;
+    size_t packed = rp_packed_size(n, 7u);
+
+    return packed > SIZE_MAX - overhead ? SIZE_MAX : overhead + packed;
 }
 
 /* ---- pack/unpack kernels (RATIO1's group-of-8 bit accumulator) ------
  * For a full group the w-bit codes are accumulated little-endian
  * (code j at bit j*w) and emitted as w little-endian bytes.  The tail does
- * the same for r codes, emitting ceil(r*w/8) bytes.  w==7 with an identity
- * map is exactly FLAT7's 8x7 -> 7-byte pack.
- *
- * Both kernels take a `map` that is identity for w==7 (map[s] == s).
- * map==NULL means identity (used by the w==7 fast path).  For w<7 the caller
- * supplies a 128-byte dense map or NULL for identity; dynamic assignment is
- * performed by the caller before the kernel via rp_assign hook below.
+ * the same for r codes, emitting ceil(r*w/8) bytes.  Only the w<7 dynamic
+ * map path lives here; w==7 calls the shared 7-bit ASCII codec in tile.c.
  *
  * To keep the hot loop free of a high-bit branch, each group first OR-checks
  * the eight source bytes with 0x80..; any high bit aborts the encode.
  */
-static uint32_t rp_pack_group(const uint8_t *s, int w, const uint8_t *map,
-                              uint8_t *out, int check)
-{
-    uint64_t acc = 0;
-    uint64_t raw;
-    int j;
-
-    memcpy(&raw, s, 8);
-    /* `check` is false for groups wholly inside the 64 KiB sample, where the
-     * detection pass already proved every byte < 0x80. Skipping the branch
-     * there is safe and leaves the emitted bytes unchanged. */
-    if (check && (raw & UINT64_C(0x8080808080808080)) != 0u) {
-        return 0; /* high byte: caller declines */
-    }
-    for (j = 0; j < 8; j++) {
-        uint8_t b = (uint8_t)(raw >> (8u * (unsigned)j));
-        acc |= (uint64_t)(map != NULL ? map[b] : b) << (j * w);
-    }
-    for (j = 0; j < w; j++) {
-        out[j] = (uint8_t)(acc >> (8u * (unsigned)j));
-    }
-    return (uint32_t)w;
-}
-
-static uint32_t rp_pack_tail(const uint8_t *s, unsigned r, int w,
-                             const uint8_t *map, uint8_t *out, int check)
-{
-    uint64_t acc = 0;
-    unsigned j;
-    unsigned nb = (r * (unsigned)w + 7u) / 8u;
-    unsigned k;
-
-    for (j = 0; j < r; j++) {
-        uint8_t b = s[j];
-        if (check && (b & 0x80u)) {
-            return 0;
-        }
-        acc |= (uint64_t)(map != NULL ? map[b] : b) << (j * (unsigned)w);
-    }
-    for (k = 0; k < nb; k++) {
-        out[k] = (uint8_t)(acc >> (8u * k));
-    }
-    return (uint32_t)nb;
-}
-
 /* Dynamic-code group body used by the w<7 pack loops. The caller passes a
  * constant `check` (0 = source bytes already verified ASCII, 1 = must test),
  * so gcc specializes the two loops it is called from and the hot one carries
@@ -229,7 +188,9 @@ static int rp_pack_body(const uint8_t *s, uint8_t *map, uint8_t *inv,
     return w;
 }
 
-/* Decode a group/tail back to raw bytes using inverse map inv[code]. */
+/* Decode a group/tail back to raw bytes using inverse map inv[code].
+ * Only the w<7 dynamic-map path uses these; w==7 unpacks via the shared
+ * zpse_ascii_unpack_stream in tile.c. */
 static void rp_unpack_group(const uint8_t *p, int w, const uint8_t *inv,
                             uint8_t *out)
 {
@@ -241,7 +202,7 @@ static void rp_unpack_group(const uint8_t *p, int w, const uint8_t *inv,
     }
     for (j = 0; j < 8; j++) {
         unsigned code = (unsigned)((acc >> (j * w)) & ((1u << w) - 1u));
-        out[j] = inv != NULL ? inv[code] : (uint8_t)code;
+        out[j] = inv[code];
     }
 }
 
@@ -258,7 +219,7 @@ static void rp_unpack_tail(const uint8_t *p, unsigned r, int w,
     }
     for (j = 0; j < r; j++) {
         unsigned code = (unsigned)((acc >> (j * (unsigned)w)) & ((1u << w) - 1u));
-        out[j] = inv != NULL ? inv[code] : (uint8_t)code;
+        out[j] = inv[code];
     }
 }
 
@@ -326,9 +287,12 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
     map_bytes = map16 ? RP_MAP16_BYTES : RP_MAP128_BYTES;
     payload_off = (size_t)RP_OFF_MAP + map_bytes;
     payload = rp_packed_size(n, (unsigned)w);
+    if (payload > UINT32_MAX || payload > SIZE_MAX - payload_off) {
+        return rp_decline(out, out_cap); /* representation limit */
+    }
     needed = payload_off + payload;
-    if (out == NULL || payload > UINT32_MAX || out_cap < needed) {
-        return rp_decline(out, out_cap); /* decline: capacity or representation limit */
+    if (out == NULL || out_cap < needed) {
+        return rp_decline(out, out_cap); /* decline: capacity */
     }
 
     /* 2. Build the symbol map.  Codes are pre-assigned to the sample's
@@ -369,25 +333,21 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
     }
     p = (size_t)payload_off;
     if (w == 7) {
-        for (i = 0; i < safe_groups; i++) {
-            uint32_t got = rp_pack_group(in + i * 8u, w, NULL, out + p, 0);
-            p += got;
-        }
-        for (i = safe_groups; i < groups; i++) {
-            uint32_t got = rp_pack_group(in + i * 8u, w, NULL, out + p, 1);
-            if (got == 0u) {
+        size_t off = 0u;
+
+        while (off < n) {
+            size_t rem = n - off;
+            uint32_t chunk = rem > RP_ASCII_CHUNK
+                                 ? RP_ASCII_CHUNK : (uint32_t)rem;
+            int all_ascii = 0;
+            uint32_t got = zpse_ascii_pack_checked(in + off, chunk, out + p,
+                                                    &all_ascii);
+
+            if (!all_ascii || got != zpse_ascii_len(chunk)) {
                 return rp_decline(out, out_cap);
             }
-            p += got;
-        }
-        if (rest != 0u) {
-            uint32_t got = rp_pack_tail(in + groups * 8u, (unsigned)rest,
-                                        w, NULL, out + p,
-                                        (groups * 8u + rest > sample));
-            if (got == 0u) {
-                return rp_decline(out, out_cap);
-            }
-            p += got;
+            p += (size_t)got;
+            off += chunk;
         }
     } else {
         for (i = 0; i < safe_groups; i++) {
@@ -526,6 +486,9 @@ int zpse_repack_decode(const uint8_t *in, size_t in_len, uint8_t *out,
     if (payload != rp_packed_size(n, (unsigned)w)) {
         return 0; /* not a canonical payload for this width/length */
     }
+    if (payload > SIZE_MAX - payload_off) {
+        return 0; /* length arithmetic overflow */
+    }
     needed = payload_off + payload;
     if (in_len < needed) {
         return 0; /* truncated */
@@ -544,17 +507,19 @@ int zpse_repack_decode(const uint8_t *in, size_t in_len, uint8_t *out,
     pay = in + payload_off;
 
     if (w == 7) {
-        /* Identity map: skip the indirection, exactly like FLAT7 unpack. */
-        groups = n / 8u;
-        rest = n - groups * 8u;
-        p = 0;
-        for (i = 0; i < groups; i++) {
-            rp_unpack_group(pay + p, w, NULL, out + i * 8u);
-            p += (size_t)w;
-        }
-        if (rest != 0u) {
-            rp_unpack_tail(pay + p, (unsigned)rest, w, NULL,
-                           out + groups * 8u);
+        /* Identity map: the shared 7-bit unpacker, chunked on group
+         * boundaries so a huge n never narrows to uint32. */
+        size_t off = 0u, q = 0u;
+
+        while (off < n) {
+            size_t rem = n - off;
+            uint32_t chunk = rem > RP_ASCII_CHUNK
+                                 ? RP_ASCII_CHUNK : (uint32_t)rem;
+            uint32_t clen = zpse_ascii_len(chunk);
+
+            zpse_ascii_unpack_stream(pay + q, clen, out + off, chunk);
+            q += (size_t)clen;
+            off += chunk;
         }
     } else {
         groups = n / 8u;

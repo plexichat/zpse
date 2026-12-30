@@ -40,7 +40,9 @@
  * leaves *out_len untouched.
  *
  * NOTE: this codec is REGISTERED IN THE UNITY BUILD: src/repack.c is included
- * by src/zpse_unity.c, so callers need only link that translation unit.
+ * by src/zpse_unity.c, so callers need only link that translation unit. The
+ * w == 7 payload calls the shared 7-bit ASCII pack/unpack in tile.c, so a
+ * standalone link of src/repack.c must link tile.c too.
  */
 
 #ifdef __cplusplus
