@@ -154,11 +154,16 @@ static size_t zpse_mt_claim_chunk(volatile long *next, size_t nblocks,
     return (size_t)v;
 }
 
+static void zpse_mt_record_fail(volatile int *failed, int rc)
+{
+    if (*failed == 0) {
+        *failed = (rc < 0) ? rc : ZPSE_BAD_HEADER;
+    }
+}
+
 static void zpse_mt_fail(ZpseMtJob *j, int rc)
 {
-    if (j->failed == 0) {
-        j->failed = (rc < 0) ? rc : ZPSE_BAD_HEADER;
-    }
+    zpse_mt_record_fail(&j->failed, rc);
 }
 
 /* Worker w owns blocks w, w + workers, w + 2*workers, ... in that order --
@@ -364,9 +369,7 @@ static void zpse_mt_relax(void)
 
 static void zpse_mt_stream_fail(ZpseMtStream *j, int rc)
 {
-    if (j->failed == 0) {
-        j->failed = (rc < 0) ? rc : ZPSE_BAD_HEADER;
-    }
+    zpse_mt_record_fail(&j->failed, rc);
 }
 
 /* One worker, one slot, every `workers`-th block: worker w owns slot w and
@@ -807,9 +810,7 @@ typedef struct ZpseMtDecArg {
 
 static void zpse_mt_dec_fail(ZpseMtDecJob *j, int rc)
 {
-    if (j->failed == 0) {
-        j->failed = (rc < 0) ? rc : ZPSE_BAD_HEADER;
-    }
+    zpse_mt_record_fail(&j->failed, rc);
 }
 
 static void zpse_mt_dec_worker(ZpseMtDecJob *j, void *arena)
@@ -1366,9 +1367,7 @@ typedef struct ZpseMtBatchArg {
 
 static void zpse_mt_batch_fail(ZpseMtBatchJob *j, int rc)
 {
-    if (j->failed == 0) {
-        j->failed = (rc < 0) ? rc : ZPSE_BAD_HEADER;
-    }
+    zpse_mt_record_fail(&j->failed, rc);
 }
 
 static void zpse_mt_batch_worker(ZpseMtBatchJob *j, void *arena)
