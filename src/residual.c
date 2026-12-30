@@ -264,7 +264,9 @@ static int residual_has_ff(const uint8_t *p, uint32_t n)
  * reason recorded at the mode-0 branch of zpse_residual_decode (the status
  * is checked first, and `exc_out` is the tile's `resid[]` scratch, which
  * is never read after a rejection). `residual_has_ff` stays for the mode-2
- * palette check, which needs the answer without a copy. */
+ * palette check, which needs the answer without a copy. The encoder's
+ * EXCLUSION_U8 writer asks the same two questions and calls this helper too;
+ * every caller discards the record on a non-OK status. */
 static int residual_copy_u8_checked(uint8_t *dst, const uint8_t *src,
                                     uint32_t n)
 {
@@ -781,7 +783,7 @@ static ZPSE_RES_SSSE3 uint16_t residual_decode_mode2_simd(
      * after a transform -- so it is the width that decides how fast such a
      * plane decodes (a dense palette record runs this over the whole
      * plane). Low nibble first and then high, which is the little-endian
-     * bit order residual_get_bits uses, so the interleave below is the
+     * bit order zpse_load_bits uses, so the interleave below is the
      * ascending values 0, 1, 2, ... of the payload. Reads stay inside the
      * packed region: 32 values need bytes [i/2, i/2 + 16) and i + 32 <= k
      * implies i/2 + 16 <= ceil(k/2). */
@@ -1095,7 +1097,7 @@ static ZPSE_RES_AVX2 uint16_t res4k_pal_b2(const uint8_t *pal,
 }
 
 /* Mode 2, b == 4: 64 values per step, the wide form of the existing
- * 128-bit loop. Low nibble first, then high, matching residual_get_bits'
+ * 128-bit loop. Low nibble first, then high, matching zpse_load_bits'
  * little-endian field order; m == 16 fills the width and needs no check. */
 static ZPSE_RES_AVX2 uint16_t res4k_pal_b4(const uint8_t *pal,
                                            const uint8_t *src, uint16_t k,

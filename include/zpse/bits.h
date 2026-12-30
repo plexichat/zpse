@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
 #include <intrin.h>
 #endif
 
@@ -75,7 +75,7 @@ static inline uint32_t zpse_ceil_log2_u32(uint32_t x) {
 /* Index of the lowest set bit. `w` MUST be non-zero (the callers walk a
  * bitmask with `w &= w - 1`, so every iteration has one). */
 static inline uint32_t zpse_ctz32(uint32_t w) {
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
     unsigned long index;
     _BitScanForward(&index, (unsigned long)w);
     return (uint32_t)index;

@@ -51,7 +51,7 @@ static int mrd_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
     for (s = 0u; s < sample; ++s) {
         uint32_t at = prefix + 2u * (s * step);
         int32_t d = zpse_wf_delta16(zpse_load_u16le(in + at + 2u),
-                              zpse_load_u16le(in + at));
+                                    zpse_load_u16le(in + at));
         if (zpse_wf_fits_i8(d)) ++fit;
         sumabs += (uint32_t)(d < 0 ? -d : d);
         if (d == 0) ++zeros;
