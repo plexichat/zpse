@@ -37,6 +37,20 @@ static inline void zpse_store_u64le(uint8_t *p, uint64_t v) {
     zpse_store_u32le(p + 4, (uint32_t)(v >> 32));
 }
 
+/* Read w (1..8) bits at bitpos, LSB-first. A field spans at most one byte
+ * boundary, and the caller guarantees both bytes it touches are in bounds. */
+static inline unsigned zpse_load_bits(const uint8_t *p, uint32_t bitpos,
+                                      unsigned w) {
+    uint32_t byte = bitpos >> 3u;
+    unsigned off = (unsigned)(bitpos & 7u);
+    unsigned v = (unsigned)p[byte] >> off;
+
+    if (off + w > 8u) {
+        v |= (unsigned)p[byte + 1u] << (8u - off);
+    }
+    return v & ((1u << w) - 1u);
+}
+
 /* ceil(log2(x)) for x >= 1, small values (palette widths). */
 static inline uint32_t zpse_ceil_log2_u32(uint32_t x) {
     uint32_t b = 0;

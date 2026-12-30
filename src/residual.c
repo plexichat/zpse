@@ -169,28 +169,6 @@ static uint8_t residual_mode3_select_m(uint8_t maxv)
     return zpse_residual_mode3_pick_m(maxv);
 }
 
-/* Read w (<= 8) bits at bitpos, LSB-first.
- *
- * Every caller reads a packed run of fixed-width fields from a payload
- * whose length was already validated against exactly those fields, so a
- * field never crosses more than one byte boundary and the upper byte it
- * reaches is always inside the payload. That turns the general bit
- * walk into two shifts and an AND, which is the difference between a
- * per-unit branch loop and straight-line code in the dense-residual
- * decode paths (modes 2 and 4). */
-static unsigned residual_get_bits(const uint8_t *s, uint32_t bitpos,
-                                  unsigned w)
-{
-    uint32_t byte = bitpos >> 3u;
-    unsigned off = (unsigned)(bitpos & 7u);
-    unsigned v = (unsigned)s[byte] >> off;
-
-    if (off + w > 8u) {
-        v |= (unsigned)s[byte + 1u] << (8u - off);
-    }
-    return v & ((1u << w) - 1u);
-}
-
 /* OR w (<= 8) bits of val at bitpos, LSB-first. Target must be zeroed. */
 static void residual_put_bits(uint8_t *d, uint32_t bitpos, unsigned w,
                               unsigned val)
@@ -1571,7 +1549,7 @@ static int residual_decode_mode2(const uint8_t *payload,
     i = 0;
 #endif
     for (; i < k; i++) {
-        unsigned idx = residual_get_bits(payload + 1u + m,
+        unsigned idx = zpse_load_bits(payload + 1u + m,
                                          (uint32_t)i * b, b);
         if (idx >= m) {
             return ZPSE_BAD_RESIDUAL;
@@ -2348,7 +2326,7 @@ static int residual_decode_mode4(const uint8_t *payload,
         }
 #endif
         for (; i < k; i++) {
-            unsigned enc = residual_get_bits(s, (uint32_t)i * 6u, 6u);
+            unsigned enc = zpse_load_bits(s, (uint32_t)i * 6u, 6u);
             int d;
             uint8_t x;
 

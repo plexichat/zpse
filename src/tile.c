@@ -1153,24 +1153,6 @@ static void tile_capture_hist(const ZpseLaneState *lanes, uint8_t last[8],
     memcpy(second, lanes->second_last, sizeof *second * 8u);
 }
 
-/* LSB-first bit reader (mirrors residual_get_bits in residual.c).
- *
- * The single caller reads a packed run of 6-bit signed deltas from a
- * payload whose length was validated against exactly those fields, so a
- * field spans at most one byte boundary and the byte it reaches is
- * always inside the payload: two shifts and an AND, no loop. */
-ZPSE_HOT static unsigned tile_get_bits(const uint8_t *s, uint32_t bitpos, unsigned w)
-{
-    uint32_t byte = bitpos >> 3u;
-    unsigned off = (unsigned)(bitpos & 7u);
-    unsigned v = (unsigned)s[byte] >> off;
-
-    if (off + w > 8u) {
-        v |= (unsigned)s[byte + 1u] << (8u - off);
-    }
-    return v & ((1u << w) - 1u);
-}
-
 /* Pred-free extraction of SIGNED_SMALL_DELTA units. Validation mirrors
  * residual_decode_mode4 exactly (length equation, submode range, zero
  * unit rejection, tail pad bits); only the pred-dependent x mapping is
@@ -1215,7 +1197,7 @@ static int tile_unpack_deltas(const uint8_t *payload, uint16_t payload_len,
             ((s[expect - 2u] >> (total_bits & 7u)) != 0u))
             return ZPSE_BAD_RESIDUAL;
         for (i = 0; i < k; i++) {
-            unsigned enc = tile_get_bits(s, (uint32_t)i * 6u, 6u);
+            unsigned enc = zpse_load_bits(s, (uint32_t)i * 6u, 6u);
             if (enc == 0u)
                 return ZPSE_BAD_RESIDUAL;
             deltas[i] = (int8_t)((enc < 32u) ? (int)enc : (int)enc - 64);
