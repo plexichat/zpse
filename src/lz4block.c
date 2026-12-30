@@ -148,7 +148,11 @@ static inline uint32_t tl_end(const uint8_t *s, uint32_t n, uint32_t i,
  * The constants and the level branches fold away so the hot loop has no
  * per-position table-size or backfill tests. The normal three emit exactly
  * the same bytes as before; the big form uses the same 64 KiB LZ window and
- * checks the candidate distance before reading. */
+ * checks the candidate distance before reading.
+ *
+ * With FILL==3 the newest and previous position for each hash share one
+ * 32-bit slot (low 16 = newest, high 16 = previous) in the same 4<<BITS byte
+ * table, so the match and its backup come from one load and one store. */
 #define TL_HASH4(X, BITS)                                                      \
     (2u * (uint32_t)((((uint32_t)(X)) * 2654435761u) >> (32u - (unsigned)(BITS))))
 #define TL_HASH5(X, mul, shift)                                                \
@@ -170,13 +174,15 @@ static uint32_t NAME(const uint8_t *restrict s, uint32_t n,                    \
         uint64_t x = zpse_load_u64le(s + i);                                   \
         uint32_t cur = (uint32_t)x;                                            \
         uint32_t h = TL_HASH(HASHW, x, BITS, mul, shift);                      \
-        uint32_t r = zpse_load_u16le(table + h);                               \
-        uint32_t prev = (FILL) == 3                                            \
-            ? zpse_load_u16le(table + h + ((uint32_t)2u << (BITS))) : 0u;      \
+        uint32_t slot = (FILL) == 3 ? (h << 1) : h;                            \
+        uint32_t ent = (FILL) == 3 ? zpse_load_u32le(table + slot)             \
+                                   : zpse_load_u16le(table + slot);            \
+        uint32_t r = ent & 0xFFFFu;                                            \
+        uint32_t prev = (FILL) == 3 ? (ent >> 16) : 0u;                        \
         if ((FILL) == 3)                                                       \
-            zpse_store_u16le(table + h + ((uint32_t)2u << (BITS)),             \
-                             (uint16_t)r);                                     \
-        zpse_store_u16le(table + h, (uint16_t)i);                              \
+            zpse_store_u32le(table + slot, (uint32_t)i | (r << 16));           \
+        else                                                                   \
+            zpse_store_u16le(table + slot, (uint16_t)i);                       \
         uint32_t d = (BIG) ? ((i - r) & 0xFFFFu) : (i - r);                    \
         if (((BIG) && (d == 0u || d > i)) ||                                   \
             zpse_load_u32le(s + i - d) != cur) {                               \
@@ -195,8 +201,10 @@ static uint32_t NAME(const uint8_t *restrict s, uint32_t n,                    \
             if (i + 13u <= n && end - i < 32u) {                               \
                 uint64_t x1 = zpse_load_u64le(s + i + 1u);                     \
                 uint32_t cur1 = (uint32_t)x1;                                  \
-                uint32_t q = zpse_load_u16le(table +                           \
-                    TL_HASH(HASHW, x1, BITS, mul, shift));                     \
+                uint32_t qh = TL_HASH(HASHW, x1, BITS, mul, shift);            \
+                uint32_t q = (FILL) == 3                                       \
+                    ? (zpse_load_u32le(table + (qh << 1)) & 0xFFFFu)           \
+                    : zpse_load_u16le(table + qh);                             \
                 uint32_t dq = (BIG) ? ((i + 1u - q) & 0xFFFFu) : (i + 1u - q); \
                 if (((BIG) == 0 || (dq != 0u && dq <= i + 1u)) &&              \
                     zpse_load_u32le(s + i + 1u - dq) == cur1 &&                \
@@ -232,13 +240,16 @@ static uint32_t NAME(const uint8_t *restrict s, uint32_t n,                    \
                                       BITS, mul, shift);                       \
                 uint32_t h1 = TL_HASH(HASHW, zpse_load_u64le(s + j + 1u),      \
                                       BITS, mul, shift);                       \
-                zpse_store_u16le(table + h0, (uint16_t)j);                     \
-                zpse_store_u16le(table + h1, (uint16_t)(j + 1u));              \
+                zpse_store_u16le(table + ((FILL) == 3 ? (h0 << 1) : h0),       \
+                                 (uint16_t)j);                                 \
+                zpse_store_u16le(table + ((FILL) == 3 ? (h1 << 1) : h1),       \
+                                 (uint16_t)(j + 1u));                          \
             }                                                                  \
             for (; j < end; ++j) {                                             \
-                zpse_store_u16le(table + TL_HASH(HASHW,                        \
-                                      zpse_load_u64le(s + j), BITS, mul,       \
-                                      shift), (uint16_t)j);                    \
+                uint32_t hj = TL_HASH(HASHW, zpse_load_u64le(s + j), BITS,     \
+                                      mul, shift);                             \
+                zpse_store_u16le(table + ((FILL) == 3 ? (hj << 1) : hj),       \
+                                 (uint16_t)j);                                 \
             }                                                                  \
         }                                                                      \
         a = i = end;                                                           \
