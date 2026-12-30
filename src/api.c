@@ -285,7 +285,8 @@ int zpse_whole_frame_try(const uint8_t *in, size_t n, uint8_t *out,
         }
         /* Evaluate the lane probe last and only if this codec can still be
          * reached; repack or rlefast committing above skips it entirely. */
-        if (f64_on && (!use_gate || zpse_f64fast_looks_like(in, n))) {
+        if (f64_on && n <= (size_t)UINT32_MAX &&
+            (!use_gate || zpse_f64fast_looks_like(in, n))) {
             uint32_t cap32 = (out_cap > (size_t)UINT32_MAX)
                                  ? UINT32_MAX : (uint32_t)out_cap;
             uint32_t f64_len = 0;

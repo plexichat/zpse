@@ -22,3 +22,4 @@ test_pagedict
 test_pageforms
 test_flat7
 test_nt_alignment
+test_wfdecode

@@ -300,16 +300,35 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
      * gets the next free code.  This keeps the detection pass 64 KiB but
      * still covers every byte actually present (NCI has 51 distinct symbols
      * in its first 64 KiB but 60 across 8 MiB) without a second full pass. */
-    memset(map, 0xFF, sizeof map);
     memset(inv, 0xFF, sizeof inv);
+    p = (size_t)payload_off;
     if (w == 7) {
-        /* Identity map: bit-identical to FLAT7's 7-bit pack. */
+        /* Identity inverse map: the payload itself goes through tile.c's
+         * shared 7-bit ASCII stream packer. */
         for (i = 0; i < 128; i++) {
-            map[i] = (uint8_t)i;
             inv[i] = (uint8_t)i;
         }
         distinct = 128;
+        {
+            size_t off = 0u;
+
+            while (off < n) {
+                size_t rem = n - off;
+                uint32_t chunk = rem > RP_ASCII_CHUNK
+                                     ? RP_ASCII_CHUNK : (uint32_t)rem;
+                int all_ascii = 0;
+                uint32_t got = zpse_ascii_pack_checked(in + off, chunk,
+                                                        out + p, &all_ascii);
+
+                if (!all_ascii || got != zpse_ascii_len(chunk)) {
+                    return rp_decline(out, out_cap);
+                }
+                p += (size_t)got;
+                off += chunk;
+            }
+        }
     } else {
+        memset(map, 0xFF, sizeof map);
         for (i = 0; i < 128; i++) {
             if (present[i]) {
                 map[i] = (uint8_t)next_code;
@@ -318,38 +337,19 @@ int zpse_repack_encode(const uint8_t *in, size_t n, uint8_t *out,
             }
         }
         distinct = 0; /* counted during the full pass below */
-    }
 
-    /* 3. Single fused pack pass. `sample` bytes at the head were already
-     * verified ASCII by the detection pass, so the safe_groups groups wholly
-     * inside that span need no second high-bit check. Later groups keep it --
-     * a high byte past the sample must still be declined. Splitting the loop
-     * at that boundary keeps the per-group cost identical to the old code. */
-    groups = n / 8u;
-    rest = n - groups * 8u;
-    safe_groups = sample / 8u;
-    if (safe_groups > groups) {
-        safe_groups = groups;
-    }
-    p = (size_t)payload_off;
-    if (w == 7) {
-        size_t off = 0u;
-
-        while (off < n) {
-            size_t rem = n - off;
-            uint32_t chunk = rem > RP_ASCII_CHUNK
-                                 ? RP_ASCII_CHUNK : (uint32_t)rem;
-            int all_ascii = 0;
-            uint32_t got = zpse_ascii_pack_checked(in + off, chunk, out + p,
-                                                    &all_ascii);
-
-            if (!all_ascii || got != zpse_ascii_len(chunk)) {
-                return rp_decline(out, out_cap);
-            }
-            p += (size_t)got;
-            off += chunk;
+        /* 3. Single fused pack pass. `sample` bytes at the head were already
+         * verified ASCII by the detection pass, so the safe_groups groups
+         * wholly inside that span need no second high-bit check. Later groups
+         * keep it -- a high byte past the sample must still be declined.
+         * Splitting the loop at that boundary keeps the per-group cost
+         * identical to the old code. */
+        groups = n / 8u;
+        rest = n - groups * 8u;
+        safe_groups = sample / 8u;
+        if (safe_groups > groups) {
+            safe_groups = groups;
         }
-    } else {
         for (i = 0; i < safe_groups; i++) {
             int got = rp_pack_body(in + i * 8u, map, inv, &next_code,
                                    out + p, w, 0);
