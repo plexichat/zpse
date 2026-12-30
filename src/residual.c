@@ -347,82 +347,6 @@ static int residual_copy_u8_checked(uint8_t *dst, const uint8_t *src,
     return bad;
 }
 
-/* The encoder's mirror of residual_copy_u8_checked above. EXCLUSION_U8's
- * payload is the exclusion residuals themselves: the encoder asks the same
- * two questions of the same k bytes -- "is any of them 0xFF" (which an
- * exclusion residual cannot be) and "copy them into the record" -- and used
- * to walk them twice (residual_has_ff, then memcpy). One step that stores
- * the word it just loaded and applies the same has-a-zero-byte idiom to its
- * complement asks both questions at once, so the loads happen once instead
- * of twice.
- *
- * The answer is the has-FF one, so the status is unchanged, and on success
- * the k copied bytes are exactly the ones memcpy wrote. A rejecting payload
- * can leave more bytes in dst than the per-byte loop had written before it
- * stopped; no caller can observe that. Every caller discards the record
- * immediately on a non-OK status: zpse_tile_pack returns rrc before reading
- * the record again, segment.c's sweep repacks its fallback into the same
- * scratch and only commits a successful record, and the tests return on a
- * negative length. */
-static int residual_copy_u8_checked_encode(uint8_t *dst, const uint8_t *src,
-                                           uint32_t n)
-{
-    uint32_t i = 0;
-    int bad = 0;
-
-#if ZPSE_RES_FAST4K_AVX2
-    /* The 32-byte form of the same fused step, gated exactly like the
-     * decoder's: a full-vector load, one store, one compare and a movemask.
-     * The rejection argument above applies unchanged -- the caller discards
-     * the record, so stores past the failing byte are unobservable. */
-    if (n >= ZPSE_RES_FAST4K_MIN &&
-        (ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u) {
-        i = res4k_copy_checked(dst, src, n, &bad);
-    }
-#endif
-    while (i + 32u <= n) {
-        uint64_t w0, w1, w2, w3;
-
-        memcpy(&w0, src + i, sizeof w0);
-        memcpy(&w1, src + i + 8u, sizeof w1);
-        memcpy(&w2, src + i + 16u, sizeof w2);
-        memcpy(&w3, src + i + 24u, sizeof w3);
-        memcpy(dst + i, &w0, sizeof w0);
-        memcpy(dst + i + 8u, &w1, sizeof w1);
-        memcpy(dst + i + 16u, &w2, sizeof w2);
-        memcpy(dst + i + 24u, &w3, sizeof w3);
-        w0 = ~w0;
-        w1 = ~w1;
-        w2 = ~w2;
-        w3 = ~w3;
-        bad |= (int)(((w0 - UINT64_C(0x0101010101010101)) & ~w0 &
-                      UINT64_C(0x8080808080808080)) != 0u);
-        bad |= (int)(((w1 - UINT64_C(0x0101010101010101)) & ~w1 &
-                      UINT64_C(0x8080808080808080)) != 0u);
-        bad |= (int)(((w2 - UINT64_C(0x0101010101010101)) & ~w2 &
-                      UINT64_C(0x8080808080808080)) != 0u);
-        bad |= (int)(((w3 - UINT64_C(0x0101010101010101)) & ~w3 &
-                      UINT64_C(0x8080808080808080)) != 0u);
-        i += 32u;
-    }
-    for (; i + 8u <= n; i += 8u) {
-        uint64_t w;
-
-        memcpy(&w, src + i, sizeof w);
-        memcpy(dst + i, &w, sizeof w);
-        w = ~w;
-        bad |= (int)(((w - UINT64_C(0x0101010101010101)) & ~w &
-                      UINT64_C(0x8080808080808080)) != 0u);
-    }
-    for (; i < n; i++) {
-        uint8_t v = src[i];
-
-        dst[i] = v;
-        bad |= (v == 255u) ? 1 : 0;
-    }
-    return bad;
-}
-
 /* Forward byte copy, a word at a time. Produces exactly the bytes the
  * element-wise loop produced, for every caller that does not overlap the
  * payload (the payload is the tile record inside the compressed stream
@@ -3304,12 +3228,12 @@ ZPSE_HOT int zpse_residual_encode_hint(uint8_t mode, const uint8_t *exc_in,
         }
         if (k > 0u) {
             /* `> 254` on a byte is `== 255`. The test and the copy are asked
-             * of the payload in one walk (residual_copy_u8_checked_encode);
+             * of the payload in one walk (residual_copy_u8_checked);
              * the status and the k bytes copied on success are exactly what
              * the old scan-then-memcpy produced, and a rejected record's
              * extra writes are unobservable -- every caller discards it. */
-            if (residual_copy_u8_checked_encode(payload_out, exc_in,
-                                                (uint32_t)k)) {
+            if (residual_copy_u8_checked(payload_out, exc_in,
+                                         (uint32_t)k)) {
                 return ZPSE_BAD_RESIDUAL;
             }
         }
