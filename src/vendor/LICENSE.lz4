@@ -24,7 +24,9 @@ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
 ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 
-Vendored files: lz4.c, lz4.h (upstream LZ4 1.10.0, lib/ directory).
+Vendored files: lz4.c, lz4.h (based on upstream LZ4 1.10.0, lib/ directory).
+Locally modified for ZPSE: compressor code and unused decoder entry points
+were removed, and lz4.h declares only LZ4_decompress_safe().
 They are distributed under the BSD 2-Clause license above. The rest of
 this project is Apache-2.0; the two licenses are compatible, and this
 notice is kept alongside the vendored source to satisfy the BSD-2
