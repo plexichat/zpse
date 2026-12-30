@@ -1994,14 +1994,6 @@ struct ZpseEncodePool {
     ZpseEncodePoolWorker w[ZPSE_MT_MAX_THREADS]; /* w[0] is the calling thread */
 };
 
-static void *zpse_encode_pool_align(void *p)
-{
-    uintptr_t u = (uintptr_t)p;
-    uintptr_t a = (uintptr_t)ZPSE_ARENA_ALIGN;
-
-    return (void *)((u + a - 1u) & ~(a - 1u));
-}
-
 size_t zpse_encode_pool_scratch_size(unsigned threads)
 {
     (void)threads; /* worker slots are a fixed-size array in the pool */
@@ -2173,7 +2165,7 @@ int zpse_encode_pool_init(ZpseEncodePool **pool_out, void *scratch,
     if (scratch_len < zpse_encode_pool_scratch_size(threads)) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    p = (struct ZpseEncodePool *)zpse_encode_pool_align(scratch);
+    p = (struct ZpseEncodePool *)zpse_pool_align(scratch);
     memset(p, 0, sizeof *p);
     ZPSE_POOL_LOCK_INIT(p);
     ZPSE_POOL_CV_INIT(&p->cv_work);
