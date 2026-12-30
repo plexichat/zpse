@@ -13,10 +13,10 @@
 #include "mask.c"
 #include "residual.c"
 #include "dense.c"
-/* Vendored LZ4 1.10.0 supplies the single LZ4 codec. lz4block.c keeps
- * the existing block-form API but routes it through LZ4_compress_default /
- * LZ4_decompress_safe. The vendored source disables its heap-backed
- * streaming API, so the library object has no allocator references. */
+/* Vendored LZ4 1.10.0 supplies the single LZ4 decoder. lz4block.c owns the
+ * one raw-LZ4 encoder and calls LZ4_decompress_safe. The vendored source is
+ * built decoder-only and disables its heap-backed streaming API, so the
+ * library object has no allocator references. */
 #include "vendor/lz4.c"
 #include "lz4block.c"
 #include "huf.c"

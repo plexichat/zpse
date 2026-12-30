@@ -132,10 +132,10 @@ segment, or one of the page/LZ forms:
 * **Page forms:** page-sized blocks may use a one-value token, a `FLAT` payload
   (raw, nibble-4, bit-2 or sub-lane packing) or a `TEXT` token stream for
   ASCII text. The `FLAT` and `TEXT` forms use a 16-byte sync-selected header.
-* **Intra-block LZ:** `ZPSE_B_LZ` is a raw LZ4 1.10.0 block
-  (`LZ4_compress_default` / `LZ4_decompress_safe`). `ZPSE_B_LZ_TILE` is an
-  LZ4-compressed tile body that expands into the tile decoder. The two are
-  mutually exclusive.
+* **Intra-block LZ:** `ZPSE_B_LZ` is a raw LZ4 1.10.0 block written by
+  the tuned parser in `src/lz4block.c` and decoded by `LZ4_decompress_safe`.
+  `ZPSE_B_LZ_TILE` is an LZ4-compressed tile body that expands into the tile
+  decoder. The two are mutually exclusive.
 * **Huffman:** `ZPSE_B_HUF` wraps a winning raw-LZ4 payload in four fixed
   ten-bit tables from `src/huf_tables.inc`. It is offered at level 9 or with
   `ZPSE_ENC_HUF` and kept only when it saves at least 1/64 of the payload.
@@ -273,7 +273,7 @@ output.
   forms.
 * **Encode cost is in the decision.** The encoder screens transforms, tile
   predictors and candidate forms per block, then prices survivors. The LZ4
-  candidate itself is one `LZ4_compress_default` call, so the remaining cost
+  candidate itself is one pass of the tuned LZ4 parser, so the remaining cost
   is the decision search.
 * **Whole-frame codecs are shape-specific.** FLAT7, REPACK, RLE1, F64FAST,
   DPCM1 and MRD1 decline input outside their gates; the frame ladder or CLI

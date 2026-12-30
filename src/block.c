@@ -63,6 +63,13 @@
 #define ZPSE_LZ_TILE_DIV 32u
 #endif
 
+/* The candidate LZ pass only gives the tile wrap a second chance when the
+ * tile stream is at most this many times the LZ candidate. Beyond it the
+ * tile body is too large to wrap down past the candidate often enough to
+ * pay for the extra match-finder pass; the limit is a fixed property of the
+ * lengths, so output stays a pure function of the input bytes. */
+#define ZPSE_V2_CAND_RATIO 16u
+
 /* Block envelope codec.
  * No allocation; staging uses caller arenas. Helpers static. */
 
@@ -2462,6 +2469,73 @@ static int zpse_block_winner_is_lz(ZpseEncoder *e, const uint8_t *out,
     return (h.block_flags & (uint8_t)ZPSE_B_LZ) != 0u;
 }
 
+static int zpse_block_lz_level(uint32_t speed);
+
+/* Compress a tile stream as the LZ+tile block (v2). The LZ payload goes to
+ * `dst` and its hash table to `scratch`; on success the wrapped header and
+ * total are returned without touching the caller's output. Returns 0 when
+ * the wrap is not taken. */
+static int zpse_block_try_v2(ZpseEncoder *e, const uint8_t *best,
+                             uint32_t best_total, uint32_t n,
+                             uint8_t *dst, uint8_t *scratch,
+                             ZpseBlockHeader *wh_out, uint32_t *blen_out,
+                             uint32_t *tot_out)
+{
+    ZpseBlockHeader wh;
+    uint32_t blen;
+    uint32_t pl;
+    uint32_t tot;
+
+    if (e->lz == 0 ||
+        !zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) ||
+        best_total <= (uint32_t)(ZPSE_BLOCK_HEADER_SIZE + 4u + 64u) ||
+        best_total > blk_budget(n, ZPSE_E_SZ_TSTAGE)) {
+        return 0;
+    }
+    if (zpse_block_header_parse(&wh, best, ZPSE_BLOCK_HEADER_SIZE) !=
+            ZPSE_OK ||
+        (wh.block_flags &
+         (uint8_t)(ZPSE_B_RAW | ZPSE_B_LZ | ZPSE_B_LZ_TILE |
+                   ZPSE_B_HUF)) != 0u) {
+        return 0;
+    }
+    blen = best_total - (uint32_t)ZPSE_BLOCK_HEADER_SIZE;
+#if defined(ZPSE_BLOCK_STATS)
+    {
+        uint64_t t_v2 = blk_rdtsc();
+
+        pl = zpse_lz4_encode_tile(best + ZPSE_BLOCK_HEADER_SIZE, blen, dst,
+                                  blk_budget(n, ZPSE_E_SZ_TSTAGE), scratch, 0);
+        zpse_block_v2_cycles += blk_rdtsc() - t_v2;
+    }
+#else
+    pl = zpse_lz4_encode_tile(best + ZPSE_BLOCK_HEADER_SIZE, blen, dst,
+                              blk_budget(n, ZPSE_E_SZ_TSTAGE), scratch, 0);
+#endif
+    tot = (uint32_t)(ZPSE_BLOCK_HEADER_SIZE + 4u) + pl;
+    if (pl == 0u || tot + tot / (uint32_t)ZPSE_LZ_TILE_DIV > best_total) {
+        return 0;
+    }
+    wh.block_flags = (uint8_t)((wh.block_flags &
+                                ~(uint8_t)(ZPSE_B_RAW | ZPSE_B_LZ)) |
+                               ZPSE_B_LZ_TILE);
+    wh.compressed_block_size = tot;
+    *wh_out = wh;
+    *blen_out = blen;
+    *tot_out = tot;
+    return 1;
+}
+
+static void zpse_block_v2_commit(uint8_t *out, const ZpseBlockHeader *wh,
+                                 uint32_t blen, const uint8_t *payload,
+                                 uint32_t tot)
+{
+    zpse_block_header_serialize(out, wh);
+    zpse_store_u32le(out + ZPSE_BLOCK_HEADER_SIZE, blen);
+    memcpy(out + ZPSE_BLOCK_HEADER_SIZE + 4u, payload,
+           tot - (uint32_t)(ZPSE_BLOCK_HEADER_SIZE + 4u));
+}
+
 /* Which levels run the match finder at all: BALANCED and deeper price
  * every block -- the pass is what those levels are for. */
 static int zpse_block_lz_level(uint32_t speed)
@@ -4809,8 +4883,33 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                         have_best = 1;
                     }
                 } else {
-                    memcpy(e->best, e->cand, lz_total);
-                    best_total = lz_total;
+                    uint32_t lz_kept = lz_total <= out_cap;
+
+                    if (have_best && lz_kept &&
+                        best_total <= lz_total * ZPSE_V2_CAND_RATIO) {
+                        ZpseBlockHeader wv;
+                        uint32_t vblen = 0u;
+                        uint32_t v2_total = 0u;
+
+                        /* Keep the LZ block in the caller's output buffer
+                         * while e->cand becomes the tile parser's table. */
+                        memcpy(out, e->cand, lz_total);
+                        if (zpse_block_try_v2(e, e->best, best_total, n,
+                                              e->tstage, e->cand, &wv,
+                                              &vblen, &v2_total) &&
+                            v2_total < lz_total) {
+                            zpse_block_v2_commit(out, &wv, vblen, e->tstage,
+                                                 v2_total);
+                            best_total = v2_total;
+                            direct_out = 1;
+                        } else {
+                            memcpy(e->best, out, lz_total);
+                            best_total = lz_total;
+                        }
+                    } else {
+                        memcpy(e->best, e->cand, lz_total);
+                        best_total = lz_total;
+                    }
                     best_idx = 15u;
                     have_best = 1;
                 }
@@ -4833,60 +4932,19 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * over Silesia at the default level, the stage takes 13.3% off the tile
      * payload of exactly the blocks where tiles beat LZ.
      *
-     * Its cost on short blocks was measured on the way past: gating it to
-     * blocks of 16 KiB and up moved the 4 KiB dump total from 41.45 to 42.42
-     * points -- a full point of ratio -- for 2% of encode, which a build that
-     * changes nothing also spends. The body it compresses is already a tile
-     * stream, so the finder is fast on it and there is no pass to save. */
-    if (!direct_out && have_best && e->lz != 0 &&
-        zpse_block_lz_level(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK) &&
-        best_total > (uint32_t)(ZPSE_BLOCK_HEADER_SIZE + 4u + 64u) &&
-        best_total <= blk_budget(n, ZPSE_E_SZ_TSTAGE)) {
-        ZpseBlockHeader wh;
+     * Runs after the candidate LZ pass, but the candidate pass also gives the
+     * wrap a chance before an LZ win replaces a tile stream (see above). */
+    if (!direct_out && have_best) {
+        ZpseBlockHeader wv;
+        uint32_t vblen = 0u;
+        uint32_t v2_total = 0u;
 
-        if (zpse_block_header_parse(&wh, e->best, ZPSE_BLOCK_HEADER_SIZE) ==
-                ZPSE_OK &&
-            (wh.block_flags &
-             (uint8_t)(ZPSE_B_RAW | ZPSE_B_LZ | ZPSE_B_LZ_TILE |
-                       ZPSE_B_HUF)) == 0u) {
-            uint32_t blen = best_total - (uint32_t)ZPSE_BLOCK_HEADER_SIZE;
-#if defined(ZPSE_BLOCK_STATS)
-            uint64_t t_v2 = blk_rdtsc();
-#endif
-            uint32_t pl = zpse_lz4_encode(e->best + ZPSE_BLOCK_HEADER_SIZE,
-                                          blen, e->tstage,
-                                          blk_budget(n, ZPSE_E_SZ_TSTAGE));
-#if defined(ZPSE_BLOCK_STATS)
-            zpse_block_v2_cycles += blk_rdtsc() - t_v2;
-#endif
-            uint32_t tot = (uint32_t)(ZPSE_BLOCK_HEADER_SIZE + 4u) + pl;
-
-            /* The tile body is read through a match finder before the
-             * reconstruction, so a wrap has to pay for the pass: 1/32 of the
-             * tile stream. Pricing it by the payload's share of the block
-             * instead was tried (`pl <= n / 8`): it refused wraps that save a
-             * third of a block and cost 1.8-3.1% of the frame on nci, xml and
-             * dickens for no decode time this host could measure, so the
-             * margin stayed. See docs/HISTORY.md. */
-            if (pl != 0u && tot + tot / (uint32_t)ZPSE_LZ_TILE_DIV <=
-                                best_total &&
-                tot <= out_cap) {
-                /* e->tstage holds [u32 n][u32 cmds][raw LZ4 block], with no
-                 * block header. Fill the count word now, after the size gate
-                 * and before the payload is copied to `out`. */
-                zpse_store_u32le(e->tstage + 4u,
-                                 zpse_lz_cmd_count(e->tstage + 8u, pl - 8u));
-                wh.block_flags = (uint8_t)((wh.block_flags &
-                                            ~(uint8_t)(ZPSE_B_RAW |
-                                                       ZPSE_B_LZ)) |
-                                           ZPSE_B_LZ_TILE);
-                wh.compressed_block_size = tot;
-                zpse_block_header_serialize(out, &wh);
-                zpse_store_u32le(out + ZPSE_BLOCK_HEADER_SIZE, blen);
-                memcpy(out + ZPSE_BLOCK_HEADER_SIZE + 4u, e->tstage, pl);
-                best_total = tot;
-                direct_out = 1;
-            }
+        if (zpse_block_try_v2(e, e->best, best_total, n, e->tstage, e->cand,
+                              &wv, &vblen, &v2_total) &&
+            v2_total <= out_cap) {
+            zpse_block_v2_commit(out, &wv, vblen, e->tstage, v2_total);
+            best_total = v2_total;
+            direct_out = 1;
         }
     }
 

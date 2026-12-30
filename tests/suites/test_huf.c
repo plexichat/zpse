@@ -287,6 +287,7 @@ static void block_form(void)
     uint32_t olen = 0u;
     uint32_t n = 4096u;
     uint32_t si;
+    uint32_t zi;
     uint32_t seed = 0u;
     int kind;
     int found_kind = 0;
@@ -300,18 +301,22 @@ static void block_form(void)
      * cannot drift away from the corpus those sizes measure. */
     for (kind = 0; kind < ZPSE_CORPUS_KINDS && !found; kind++) {
         for (si = 0; si < (uint32_t)ZPSE_CORPUS_SEEDS && !found; si++) {
-            uint32_t sd = corpus_seed((int)si, kind, n);
+            for (zi = 0; zi < (uint32_t)ZPSE_CORPUS_NSIZES && !found; zi++) {
+                uint32_t sd;
 
-            corpus_gen(kind, n, sd, plain);
-            CHECK(encode_form(plain, n, (uint32_t)ZPSE_ENC_SPEED_MAX, &clen,
-                              &fl) == ZPSE_OK,
-                  "corpus kind %d did not encode", kind);
-            if (IS_HUF(fl)) {
-                found = 1;
-                found_kind = kind;
-                seed = sd;
-                memcpy(work, comp, clen);
-                saved_len = clen;
+                n = corpus_sizes[zi];
+                sd = corpus_seed((int)si, kind, n);
+                corpus_gen(kind, n, sd, plain);
+                CHECK(encode_form(plain, n, (uint32_t)ZPSE_ENC_SPEED_MAX,
+                                  &clen, &fl) == ZPSE_OK,
+                      "corpus kind %d did not encode", kind);
+                if (IS_HUF(fl)) {
+                    found = 1;
+                    found_kind = kind;
+                    seed = sd;
+                    memcpy(work, comp, clen);
+                    saved_len = clen;
+                }
             }
         }
     }

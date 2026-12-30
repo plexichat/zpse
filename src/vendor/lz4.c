@@ -32,8 +32,12 @@
     - LZ4 source repository : https://github.com/lz4/lz4
 */
 
-/* zpse local policy: omit LZ4's heap-backed streaming API so compiling the
- * vendored source on its own has no allocator references. */
+/* zpse local policy: build the decoder only and omit LZ4's heap-backed
+ * streaming API, so compiling the vendored source on its own has no
+ * allocator references and no compressed-stream writer. */
+#ifndef ZPSE_LZ4_DECODE_ONLY
+#  define ZPSE_LZ4_DECODE_ONLY 1
+#endif
 #ifndef LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION
 #  define LZ4_STATIC_LINKING_ONLY_DISABLE_MEMORY_ALLOCATION 1
 #endif
@@ -252,7 +256,9 @@ void  LZ4_free(void* p);
 #define MFLIMIT       12   /* see ../doc/lz4_Block_format.md#parsing-restrictions */
 #define MATCH_SAFEGUARD_DISTANCE  ((2*WILDCOPYLENGTH) - MINMATCH)   /* ensure it's possible to write 2 x wildcopyLength without overflowing output buffer */
 #define FASTLOOP_SAFE_DISTANCE 64
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 static const int LZ4_minLength = (MFLIMIT+1);
+#endif
 
 #define KB *(1 <<10)
 #define MB *(1 <<20)
@@ -295,10 +301,12 @@ static const int LZ4_minLength = (MFLIMIT+1);
 #  define DEBUGLOG(l, ...) {}    /* disabled */
 #endif
 
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 static int LZ4_isAligned(const void* ptr, size_t alignment)
 {
     return ((size_t)ptr & (alignment -1)) == 0;
 }
+#endif
 
 
 /*-************************************
@@ -385,7 +393,9 @@ static U16 LZ4_read16(const void* memPtr) { return *(const U16*) memPtr; }
 static U32 LZ4_read32(const void* memPtr) { return *(const U32*) memPtr; }
 static reg_t LZ4_read_ARCH(const void* memPtr) { return *(const reg_t*) memPtr; }
 
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 static void LZ4_write16(void* memPtr, U16 value) { *(U16*)memPtr = value; }
+#endif
 static void LZ4_write32(void* memPtr, U32 value) { *(U32*)memPtr = value; }
 
 #elif defined(LZ4_FORCE_MEMORY_ACCESS) && (LZ4_FORCE_MEMORY_ACCESS==1)
@@ -400,7 +410,9 @@ static U16 LZ4_read16(const void* ptr) { return ((const LZ4_unalign16*)ptr)->u16
 static U32 LZ4_read32(const void* ptr) { return ((const LZ4_unalign32*)ptr)->u32; }
 static reg_t LZ4_read_ARCH(const void* ptr) { return ((const LZ4_unalignST*)ptr)->uArch; }
 
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 static void LZ4_write16(void* memPtr, U16 value) { ((LZ4_unalign16*)memPtr)->u16 = value; }
+#endif
 static void LZ4_write32(void* memPtr, U32 value) { ((LZ4_unalign32*)memPtr)->u32 = value; }
 
 #else  /* safe and portable access using memcpy() */
@@ -420,10 +432,12 @@ static reg_t LZ4_read_ARCH(const void* memPtr)
     reg_t val; LZ4_memcpy(&val, memPtr, sizeof(val)); return val;
 }
 
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 static void LZ4_write16(void* memPtr, U16 value)
 {
     LZ4_memcpy(memPtr, &value, sizeof(value));
 }
+#endif
 
 static void LZ4_write32(void* memPtr, U32 value)
 {
@@ -455,6 +469,7 @@ static U32 LZ4_readLE32(const void* memPtr)
 }
 #endif
 
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 static void LZ4_writeLE16(void* memPtr, U16 value)
 {
     if (LZ4_isLittleEndian()) {
@@ -465,6 +480,7 @@ static void LZ4_writeLE16(void* memPtr, U16 value)
         p[1] = (BYTE)(value>>8);
     }
 }
+#endif
 
 /* customized variant of memcpy, which can overwrite up to 8 bytes beyond dstEnd */
 LZ4_FORCE_INLINE
@@ -710,11 +726,13 @@ unsigned LZ4_count(const BYTE* pIn, const BYTE* pMatch, const BYTE* pInLimit)
 
 
 #ifndef LZ4_COMMONDEFS_ONLY
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 /*-************************************
 *  Local Constants
 **************************************/
 static const int LZ4_64Klimit = ((64 KB) + (MFLIMIT-1));
 static const U32 LZ4_skipTrigger = 6;  /* Increase this value ==> compression run slower on incompressible data */
+#endif /* !ZPSE_LZ4_DECODE_ONLY */
 
 
 /*-************************************
@@ -754,8 +772,10 @@ typedef enum { noDictIssue = 0, dictSmall } dictIssue_directive;
 **************************************/
 int LZ4_versionNumber (void) { return LZ4_VERSION_NUMBER; }
 const char* LZ4_versionString(void) { return LZ4_VERSION_STRING; }
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 int LZ4_compressBound(int isize)  { return LZ4_COMPRESSBOUND(isize); }
 int LZ4_sizeofState(void) { return sizeof(LZ4_stream_t); }
+#endif
 
 
 /*-****************************************
@@ -777,6 +797,7 @@ int LZ4_decompress_safe_partial_forceExtDict(const char* source, char* dest,
 }
 #endif
 
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 /*-******************************
 *  Compression functions
 ********************************/
@@ -1848,6 +1869,8 @@ int LZ4_saveDict (LZ4_stream_t* LZ4_dict, char* safeBuffer, int dictSize)
 
 
 
+#endif /* !ZPSE_LZ4_DECODE_ONLY */
+
 /*-*******************************
  *  Decompression functions
  ********************************/
@@ -2774,6 +2797,7 @@ int LZ4_decompress_fast_usingDict(const char* source, char* dest, int originalSi
 *  Obsolete Functions
 ***************************************************/
 /* obsolete compression functions */
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 int LZ4_compress_limitedOutput(const char* source, char* dest, int inputSize, int maxOutputSize)
 {
     return LZ4_compress_default(source, dest, inputSize, maxOutputSize);
@@ -2798,6 +2822,7 @@ int LZ4_compress_continue (LZ4_stream_t* LZ4_stream, const char* source, char* d
 {
     return LZ4_compress_fast_continue(LZ4_stream, source, dest, inputSize, LZ4_compressBound(inputSize), 1);
 }
+#endif /* !ZPSE_LZ4_DECODE_ONLY */
 
 /*
 These decompression functions are deprecated and should no longer be used.
@@ -2815,6 +2840,7 @@ int LZ4_uncompress_unknownOutputSize (const char* source, char* dest, int isize,
 }
 
 /* Obsolete Streaming functions */
+#if !defined(ZPSE_LZ4_DECODE_ONLY)
 
 int LZ4_sizeofStreamState(void) { return sizeof(LZ4_stream_t); }
 
@@ -2838,5 +2864,6 @@ char* LZ4_slideInputBuffer (void* state)
     /* avoid const char * -> char * conversion warning */
     return (char *)(uptrval)((LZ4_stream_t*)state)->internal_donotuse.dictionary;
 }
+#endif /* !ZPSE_LZ4_DECODE_ONLY */
 
 #endif   /* LZ4_COMMONDEFS_ONLY */

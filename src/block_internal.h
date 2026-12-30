@@ -44,7 +44,16 @@ static inline uint32_t blk_budget(uint32_t n, uint32_t physical)
 #define ZPSE_LZ_MIN_WIN_DIV 32u
 #endif
 
-/* Shared between block.c and lzplan.c. */
+/* Shared between block.c, lzplan.c and lz4block.c. `scratch` must hold at
+ * least ZPSE_E_SZ_CAND bytes: the strong and tile parses use a 256 KiB hash
+ * table (plus a 64 KiB payload stage for the strong pair). in, dst and
+ * scratch must not overlap. */
+uint32_t zpse_lz4_encode_level(const uint8_t *in, uint32_t n, uint8_t *dst,
+                               uint32_t cap, uint8_t *scratch,
+                               unsigned level, uint32_t *cmds_out);
+uint32_t zpse_lz4_encode_tile(const uint8_t *in, uint32_t n, uint8_t *dst,
+                              uint32_t cap, uint8_t *scratch,
+                              uint32_t *cmds_out);
 void zpse_block_fill_header(ZpseBlockHeader *h, uint8_t flags,
                             uint32_t n, uint32_t c, uint8_t tid,
                             uint8_t sc, uint16_t meta_len,

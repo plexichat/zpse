@@ -9,9 +9,7 @@
  *                          one byte value, and the dense record form writes
  *                          them at twelve bytes per 4 KiB: 272 as tiles. The
  *                          v2 LZ+tiles form compresses that body and writes
- *                          81, and that is what the pin now holds. (82
- *                          before the page-sized parse step in src/lz.c, which
- *                          a 4 KiB body takes even inside a 64 KiB block.)
+ *                          93, and that is what the pin now holds.
  *   two-byte spikes        at width 8, seven of the phases are constant and
  *                          are written in the dense form at twelve bytes per
  *                          4 KiB: 1211. The width-16 shape of the same block
@@ -23,11 +21,9 @@
  *                          search per tile, so the tile loop stops as soon
  *                          as the palette is priced and 33288 is written.
  *   zeros                  the tile floor is 248; the v2 LZ+tiles form
- *                          takes the constant body down to 70. (69 before the
- *                          same parse step: on a body that is one match from
- *                          the second byte the lazy probe gives up a byte at
- *                          the end for no match, which is the step's one
- *                          measured cost and is why it is confined to pages.)
+ *                          takes the constant body down to 77. The alt00FF and
+ *                          zeros pins moved when the shared LZ parser replaced
+ *                          the vendor compressor for the tile body.
  *
  * A change that regresses one of these still round-trips, so nothing else in
  * the suite would notice; that is why the sizes are pinned. Links
@@ -138,7 +134,7 @@ int main(void)
     for (i = 0; i < 65536u; i++) {
         in[i] = (uint8_t)((i & 1u) ? 0xFF : 0x00);
     }
-    check("alt00FF", 65536u, 98u);
+    check("alt00FF", 65536u, 93u);
 
     memset(in, 0, sizeof in);
     for (i = 0; i < 65536u; i += 256u) {
@@ -158,7 +154,7 @@ int main(void)
     check("4-bit noise", 65536u, 33280u);
 
     memset(in, 0, sizeof in);
-    check("zeros", 65536u, 79u);
+    check("zeros", 65536u, 77u);
 
     if (fails != 0) {
         printf("DECIDE: %d FAILED\n", fails);

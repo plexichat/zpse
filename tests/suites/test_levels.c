@@ -77,8 +77,8 @@ static const char *const names[9] = {"fastest", "2", "faster", "4",
 
 /* The block sizes the ladder is pinned at. 64 KiB is the block the bench
  * uses and keeps the time-ordering check; 8 and 16 KiB are the sizes above a
- * page, where the length-measured lazy step is a heuristic and src/lzplan.c
- * (through text_lz.h) therefore runs the pass twice and keeps the smaller
+ * page, where the length-measured lazy step is a heuristic and
+ * src/lz4block.c therefore runs the pass twice and keeps the smaller
  * stream. The sizes are what says a level cannot lose a byte to that arm:
  * taking the other one would show up as a level writing a larger block than
  * the one above it. */
