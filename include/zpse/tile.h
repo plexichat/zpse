@@ -180,8 +180,7 @@ int zpse_tile_fill_at_pred_reset(uint8_t predictor_id, const uint8_t *actual,
 /* Record bytes (incl. the 8-byte header) the form costs for a tile. */
 uint32_t zpse_tile_ascii_len(uint16_t nt);
 
-/* 1 iff every one of the Nt bytes has its high bit clear. Word at a time:
- * 32 ORs and one test for a full tile. */
+/* 1 iff every one of the Nt bytes has its high bit clear. */
 int zpse_tile_is_ascii(const uint8_t *actual, uint16_t nt);
 
 /* The same test over any length (a whole block, not just a tile), and the
@@ -191,25 +190,21 @@ int zpse_ascii_scan(const uint8_t *p, uint32_t n);
 uint32_t zpse_ascii_len(uint32_t n);
 
 /* Whole-stream ASCII pack/unpack over any byte count (not just one tile).
- * These use the same BMI2/scalar kernels as the tile form, with the dispatch
- * hoisted out of the loop, so a caller walking a long run of ASCII bytes (the
- * FLAT7 region codec) pays one gate for the whole run rather than one per
- * 256-byte tile.
- *
- * The pack kernels write overlapping 8-byte stores that stay inside the
- * packed length except possibly for the final store, which can run up to 7
- * bytes past it. The caller MUST therefore reserve zpse_ascii_len(n) + 8
- * bytes of output space, even though only zpse_ascii_len(n) bytes are valid.
- * n and out_n must be group-consistent with the pack (out_n is the original
- * byte count; both are uint32_t, so runs up to 65536 are fine). */
+ * These are the one 7-bit pack/unpack implementation: the tile form, the TEXT
+ * page form and the FLAT7 region codec all call them. The kernels (scalar,
+ * SSE2, BMI2, AVX2) are selected once per call and write exactly
+ * zpse_ascii_len(n) bytes; the output buffer needs no extra scratch.
+ * Packs return 0 on NULL pointers or n == 0. Unpack writes nothing when a
+ * pointer is NULL, out_n is 0, or in_len is shorter than out_n - (out_n>>3) */
 uint32_t zpse_ascii_pack_stream(const uint8_t *in, uint32_t n, uint8_t *out);
 
 /* Fused check+pack: bit-identical payload to zpse_ascii_pack_stream, but also
  * OR-reduces the high bit of every loaded byte into `*all_ascii` (set to 1
  * iff every byte was < 0x80). This lets a caller pack a cache-resident chunk
  * and learn its ASCII verdict from the same walk, instead of scanning first.
- * As with the plain packer, the caller reserves zpse_ascii_len(n) + 8 bytes
- * of output scratch. `all_ascii` may not be NULL. */
+ * The output buffer needs exactly zpse_ascii_len(n) bytes. Returns 0 and sets
+ * *all_ascii to 0 if all_ascii is NULL or the pointers are NULL (n == 0 sets
+ * *all_ascii to 1 and returns 0). */
 uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
                                  int *all_ascii);
 void zpse_ascii_unpack_stream(const uint8_t *in, uint32_t in_len,

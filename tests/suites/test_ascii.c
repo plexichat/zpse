@@ -461,12 +461,132 @@ static void test_text_form(void)
     }
 }
 
+/* Shared stream pack/unpack contract: exact output length with no write past
+ * the packed size, identical bytes from the checked and plain packers, a
+ * round-trip, and no write at all from a truncated unpack or NULL arguments. */
+static void test_stream_safety(void)
+{
+    static const uint32_t lens[] = {
+        1u, 2u, 7u, 8u, 9u, 15u, 16u, 17u, 31u, 32u, 33u, 63u, 64u, 65u,
+        255u, 256u, 257u, 1000u, 4095u, 4096u, 8191u, 8192u, 65535u, 65536u
+    };
+    static uint8_t pbuf[ZPSE_MAX_BLOCK_SIZE + 64u];
+    static uint8_t ubuf[ZPSE_MAX_BLOCK_SIZE + 64u];
+    unsigned li;
+    int all;
+
+    for (li = 0u; li < sizeof lens / sizeof lens[0]; li++) {
+        uint32_t n = lens[li];
+        uint32_t need = zpse_ascii_len(n);
+        uint32_t got;
+        uint32_t i;
+
+        for (i = 0u; i < n; i++) {
+            in[i] = (uint8_t)(((i & 31u) == 31u)
+                                  ? '\n'
+                                  : (uint8_t)(' ' + ((i * 13u + 7u) % 95u)));
+        }
+
+        memset(pbuf, 0xCC, need + 32u);
+        all = 0;
+        got = zpse_ascii_pack_checked(in, n, pbuf, &all);
+        CHECKF(got == need && all == 1,
+               "stream checked pack n=%u got=%u need=%u all=%d", n, got,
+               need, all);
+        {
+            uint32_t k;
+            int ok = 1;
+            for (k = need; k < need + 32u; k++) {
+                if (pbuf[k] != 0xCCu) ok = 0;
+            }
+            CHECKF(ok, "stream pack wrote past packed length n=%u", n);
+        }
+
+        memset(out, 0xCC, sizeof out);
+        got = zpse_ascii_pack_stream(in, n, out);
+        CHECKF(got == need && memcmp(out, pbuf, need) == 0,
+               "stream pack n=%u differs from checked pack", n);
+        {
+            uint32_t k;
+            int ok = 1;
+            for (k = need; k < need + 32u; k++) {
+                if (out[k] != 0xCCu) ok = 0;
+            }
+            CHECKF(ok, "stream pack_stream wrote past length n=%u", n);
+        }
+
+        memset(ubuf, 0xCC, n + 32u);
+        zpse_ascii_unpack_stream(pbuf, need, ubuf, n);
+        CHECKF(memcmp(ubuf, in, n) == 0, "stream roundtrip n=%u", n);
+        {
+            uint32_t k;
+            int ok = 1;
+            for (k = n; k < n + 32u; k++) {
+                if (ubuf[k] != 0xCCu) ok = 0;
+            }
+            CHECKF(ok, "stream unpack wrote past out_n n=%u", n);
+        }
+
+        memset(ubuf, 0x5A, n + 32u);
+        zpse_ascii_unpack_stream(pbuf, need - 1u, ubuf, n);
+        {
+            uint32_t k;
+            int ok = 1;
+            for (k = 0u; k < n + 32u; k++) {
+                if (ubuf[k] != 0x5Au) ok = 0;
+            }
+            CHECKF(ok, "truncated stream unpack wrote n=%u", n);
+        }
+    }
+
+    /* High bit flips the checked verdict, payload still canonical length, and
+     * the buffer past the packed length stays untouched. */
+    for (li = 0u; li < 65u; li++) {
+        in[li] = (uint8_t)('a' + (li % 26u));
+    }
+    in[10] = 0x80u;
+    memset(pbuf, 0xCC, 128u);
+    all = 1;
+    {
+        uint32_t got = zpse_ascii_pack_checked(in, 65u, pbuf, &all);
+        uint32_t need = zpse_ascii_len(65u);
+        uint32_t k;
+        int ok = 1;
+        for (k = need; k < need + 16u; k++) {
+            if (pbuf[k] != 0xCCu) ok = 0;
+        }
+        CHECK(got == need && all == 0 && ok,
+              "stream checked pack high bit verdict/canary");
+    }
+
+    /* NULL arguments and zero lengths are refused without a store. */
+    CHECK(zpse_ascii_pack_stream(NULL, 8u, pbuf) == 0u,
+          "pack_stream NULL in");
+    CHECK(zpse_ascii_pack_stream(in, 0u, pbuf) == 0u,
+          "pack_stream n==0");
+    CHECK(zpse_ascii_pack_stream(in, 8u, NULL) == 0u,
+          "pack_stream NULL out");
+    all = 7;
+    CHECK(zpse_ascii_pack_checked(in, 8u, pbuf, NULL) == 0u,
+          "pack_checked NULL all_ascii");
+    all = 7;
+    CHECK(zpse_ascii_pack_checked(NULL, 8u, pbuf, &all) == 0u && all == 0,
+          "pack_checked NULL in");
+    memset(ubuf, 0x33, 16u);
+    zpse_ascii_unpack_stream(NULL, 7u, ubuf, 8u);
+    zpse_ascii_unpack_stream(pbuf, 7u, NULL, 8u);
+    zpse_ascii_unpack_stream(pbuf, 7u, ubuf, 0u);
+    CHECK(ubuf[0] == 0x33u && ubuf[15] == 0x33u,
+          "unpack_stream bad arguments wrote output");
+}
+
 int main(void)
 {
     test_lengths();
     test_rejects();
     test_blocks();
     test_text_form();
+    test_stream_safety();
     printf("ASCII: %ld checks, %ld failures\n", checks, failures);
     if (failures != 0) {
         return 1;

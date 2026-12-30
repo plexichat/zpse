@@ -303,11 +303,15 @@ static void run_levels(const char *workload)
         Codec c;
         Result r;
 
-        if (n == 0 || n >= sizeof key || !is_level(p, &level)) {
+        if (n == 0 || n >= sizeof key) {
             fprintf(stderr, "bench_text: bad level in --levels=%s\n", g_levels);
             return;
         }
         memcpy(key, p, n); key[n] = '\0';
+        if (!is_level(key, &level)) {
+            fprintf(stderr, "bench_text: bad level in --levels=%s\n", g_levels);
+            return;
+        }
         c.name = key;
         c.kind = CODEC_ZPSE;
         c.param = level;

@@ -224,7 +224,7 @@ int zpse_flat7_should(const uint8_t *in, size_t n, uint32_t enc_flags,
         return 0;
     }
     packed = n - n / 8u;
-    if (out_cap < FLAT7_HEADER_SIZE + packed + 8u) {
+    if (out_cap < FLAT7_HEADER_SIZE + packed) {
         return 0;
     }
     if (!flat7_is_all_ascii(in, n)) {
@@ -256,10 +256,7 @@ int zpse_flat7_encode(const uint8_t *in, size_t n, uint8_t *out,
 
     packed = n - n / 8u;
     total = FLAT7_HEADER_SIZE + packed;
-    /* The (BMI2 or scalar) stream packer's final overlapping 8-byte store can
-     * reach up to 7 bytes past packed_len, so 8 bytes of scratch beyond the
-     * frame must stay writable -- the same +8 zpse_flat7_should demands. */
-    if (out_cap < total + 8u) {
+    if (out_cap < total) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
 
@@ -306,9 +303,7 @@ int zpse_flat7_encode_stream(const uint8_t *in, size_t n, uint8_t *out,
     }
     packed = n - n / 8u;
     total = FLAT7_HEADER_SIZE + packed;
-    /* The stream packer's final 8-byte store can reach 7 bytes past the
-     * payload, so keep the same +8 scratch zpse_flat7_should demands. */
-    if (out_cap < total + 8u) {
+    if (out_cap < total) {
         return 0; /* declined: capacity gate */
     }
 

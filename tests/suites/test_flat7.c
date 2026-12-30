@@ -143,6 +143,25 @@ static void test_should_reject(void)
           "should(): CHECKSUM flag rejected");
     CHECK(zpse_flat7_should(f7_in, n, 0u, 0, n / 2u) == 0,
           "should(): too-small out_cap rejected");
+
+    /* The exact frame size is enough: the packer writes no scratch past it. */
+    {
+        size_t total = F7_HDR + n - n / 8u;
+        size_t got = 0u;
+        int rc;
+
+        CHECK(zpse_flat7_should(f7_in, n, 0u, 0, total) != 0,
+              "should(): exact out_cap accepted");
+        CHECK(zpse_flat7_should(f7_in, n, 0u, 0, total - 1u) == 0,
+              "should(): exact out_cap minus one rejected");
+        f7_frame[total] = 0xABu;
+        rc = zpse_flat7_encode(f7_in, n, f7_frame, total, &got);
+        CHECK(rc == ZPSE_OK && got == total,
+              "encode(): exact out_cap (rc=%s got=%lu)",
+              zpse_status_name(rc), (unsigned long)got);
+        CHECK(f7_frame[total] == 0xABu,
+              "encode(): exact out_cap left the canary alone");
+    }
 }
 
 /* 3. is_frame recognises only a FLAT7 stream. */

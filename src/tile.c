@@ -119,57 +119,6 @@ uint32_t zpse_tile_ascii_len(uint16_t nt)
     return (uint32_t)ZPSE_TILE_HEADER_SIZE + (uint32_t)nt - (uint32_t)(nt >> 3);
 }
 
-#if ZPSE_TILE_HAVE_AVX2
-#include <immintrin.h>
-
-/* 32 bytes per iteration: any byte with the high bit set (>= 0x80 unsigned,
- * i.e. < 0 as int8) turns its element to 0xFF; movemask gathers the sign
- * bits, so a nonzero mask means the tile is not ASCII. Bit-exact to the
- * scalar OR form. */
-static ZPSE_TILE_AVX2 int zpse_tile_is_ascii_avx2(const uint8_t *actual,
-                                                  uint16_t nt)
-{
-    const __m256i zero = _mm256_setzero_si256();
-    uint16_t i = 0u;
-
-    for (; (uint32_t)i + 32u <= (uint32_t)nt;
-         i = (uint16_t)(i + 32u)) {
-        const __m256i w = _mm256_loadu_si256(
-            (const __m256i *)(const void *)(actual + i));
-        const __m256i gt = _mm256_cmpgt_epi8(zero, w);
-
-        if (_mm256_movemask_epi8(gt) != 0)
-            return 0;
-    }
-    for (; i < nt; i++)
-        if (actual[i] > 0x7Fu)
-            return 0;
-    return 1;
-}
-#endif /* ZPSE_TILE_HAVE_AVX2 */
-
-int zpse_tile_is_ascii(const uint8_t *actual, uint16_t nt)
-{
-    uint64_t acc = 0u;
-    uint16_t i = 0u;
-
-    if (actual == 0)
-        return 0;
-#if ZPSE_TILE_HAVE_AVX2
-    if (ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2)
-        return zpse_tile_is_ascii_avx2(actual, nt);
-#endif
-    for (; (uint32_t)i + 8u <= (uint32_t)nt; i = (uint16_t)(i + 8u)) {
-        uint64_t w;
-
-        memcpy(&w, actual + i, sizeof w);
-        acc |= w;
-    }
-    for (; i < nt; i++)
-        acc |= actual[i];
-    return (acc & UINT64_C(0x8080808080808080)) == 0u;
-}
-
 /* Groups of eight bytes are packed independently: byte i of a group holds
  * bits 7i..7i+6 of a 56-bit little-endian word, and the group's bytes are
  * that word stored little-endian. A final group of r < 8 bytes stores the
@@ -178,7 +127,11 @@ int zpse_tile_is_ascii(const uint8_t *actual, uint16_t nt)
  * independent shifts per group -- and on BMI2 exactly one pext or pdep a
  * group, which is what makes the decode side fast. The bit order within a
  * group is the only thing the wire fixes; a group's bytes are never
- * reordered. */
+ * reordered.
+ *
+ * This is the one 7-bit ASCII pack/unpack implementation: the tile ASCII
+ * form, the TEXT page form (src/text.c) and FLAT7 (src/flat7.c) all call
+ * the entry points below. */
 
 /* Bytes a group of r (1..8) ASCII bytes packs to: ceil(7r/8). */
 uint32_t zpse_ascii_len(uint32_t n)
@@ -186,67 +139,60 @@ uint32_t zpse_ascii_len(uint32_t n)
     return n - (n >> 3);
 }
 
-#if ZPSE_TILE_HAVE_AVX2
-/* The same predicate as the scalar form below, 32 bytes an iteration, with
- * the offending byte reported as soon as it is seen: cmpgt against zero
- * turns a byte with its high bit set into 0xFF, movemask gathers the sign
- * bits, and a nonzero mask settles the run without reading the rest. */
-static ZPSE_TILE_AVX2 int zpse_ascii_scan_avx2(const uint8_t *p, uint32_t n)
-{
-    const __m256i zero = _mm256_setzero_si256();
-    uint32_t i = 0u;
-
-    for (; i + 32u <= n; i += 32u) {
-        const __m256i w =
-            _mm256_loadu_si256((const __m256i *)(const void *)(p + i));
-
-        if (_mm256_movemask_epi8(_mm256_cmpgt_epi8(zero, w)) != 0)
-            return 0;
-    }
-    for (; i < n; i++) {
-        if (p[i] > 0x7Fu)
-            return 0;
-    }
-    return 1;
-}
-#endif /* ZPSE_TILE_HAVE_AVX2 */
-
-int zpse_ascii_scan(const uint8_t *p, uint32_t n)
-{
-    uint32_t i = 0u;
-
-    if (p == 0) {
-        return 0;
-    }
-#if ZPSE_TILE_HAVE_AVX2
-    if ((ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u)
-        return zpse_ascii_scan_avx2(p, n);
+/* Per-function target attributes keep the rest of the TU at the baseline
+ * ISA. Each vector value stays a function local, so the gcc/MinGW
+ * 256-bit-by-value ABI hazard in zpse/hot.h cannot occur. */
+#if defined(__x86_64__) || defined(_M_X64)
+#if defined(__GNUC__) && !defined(_MSC_VER)
+#define ZPSE_ASCII_AVX2 __attribute__((target("avx2"), aligned(64)))
+#define ZPSE_ASCII_HAVE_AVX2 ZPSE_AVX2_ABI_OK
+#elif defined(__AVX2__)
+#define ZPSE_ASCII_AVX2
+#define ZPSE_ASCII_HAVE_AVX2 ZPSE_AVX2_ABI_OK
+#else
+#define ZPSE_ASCII_HAVE_AVX2 0
 #endif
-    /* Thirty-two bytes an iteration, as four independent accumulators: the
-     * scan runs over a whole block (64 KiB) before every gated encode, so on
-     * a text block it is one of the two or three things the gate costs. Four
-     * chains let the compiler keep four loads in flight.
-     *
-     * Each group is tested as it is folded in rather than only at the end.
-     * The scan is a single predicate over the whole run, so the first group
-     * holding a high byte settles it, and on the data the gate is asked
-     * about most -- binary blocks, where such a byte is a few bytes in --
-     * the whole-block pass the accumulating form paid was the entire cost
-     * of the call (measured: 1250 ns for 64 KiB of random, 3 ns once the
-     * first group decides it). A block that really is ASCII still walks
-     * every byte, which is where the four chains pay. */
-    for (; i + 32u <= n; i += 32u) {
-        uint64_t w0, w1, w2, w3, acc;
+#else
+#define ZPSE_ASCII_HAVE_AVX2 0
+#endif
 
-        memcpy(&w0, p + i, sizeof w0);
-        memcpy(&w1, p + i + 8u, sizeof w1);
-        memcpy(&w2, p + i + 16u, sizeof w2);
-        memcpy(&w3, p + i + 24u, sizeof w3);
-        acc = (w0 | w1) | (w2 | w3);
-        if ((acc & UINT64_C(0x8080808080808080)) != 0u)
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(ZPSE_FORCE_SCALAR)
+#define ZPSE_ASCII_HAVE_BMI2 1
+#define ZPSE_ASCII_HAVE_SSE2 1
+#else
+#define ZPSE_ASCII_HAVE_BMI2 0
+#define ZPSE_ASCII_HAVE_SSE2 0
+#endif
+
+#if ZPSE_ASCII_HAVE_AVX2 || ZPSE_ASCII_HAVE_BMI2
+#include <immintrin.h>
+#endif
+
+#if ZPSE_ASCII_HAVE_AVX2
+/* Any byte with bit 7 set sets its sign bit, so the movemask of the OR of
+ * two 32-byte loads is nonzero. A text block scans 64 bytes per branch; a
+ * binary block settles on the first high byte. */
+static ZPSE_ASCII_AVX2 int zpse_ascii_scan_avx2(const uint8_t *p, uint32_t n)
+{
+    uint32_t i = 0u;
+
+    while (n - i >= 64u) {
+        __m256i a = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(p + i));
+        __m256i b = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(p + i + 32u));
+
+        if (_mm256_movemask_epi8(_mm256_or_si256(a, b)) != 0)
             return 0;
+        i += 64u;
     }
-    for (; i + 8u <= n; i += 8u) {
+    if (n - i >= 32u) {
+        if (_mm256_movemask_epi8(_mm256_loadu_si256(
+                (const __m256i *)(const void *)(p + i))) != 0)
+            return 0;
+        i += 32u;
+    }
+    for (; n - i >= 8u; i += 8u) {
         uint64_t w;
 
         memcpy(&w, p + i, sizeof w);
@@ -258,6 +204,51 @@ int zpse_ascii_scan(const uint8_t *p, uint32_t n)
             return 0;
     }
     return 1;
+}
+#endif /* ZPSE_ASCII_HAVE_AVX2 */
+
+int zpse_ascii_scan(const uint8_t *p, uint32_t n)
+{
+    uint32_t i = 0u;
+
+    if (p == 0) {
+        return 0;
+    }
+#if ZPSE_ASCII_HAVE_AVX2
+    if ((ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u)
+        return zpse_ascii_scan_avx2(p, n);
+#endif
+    /* Scalar fallback: 32 bytes an iteration as four independent 64-bit
+     * loads, tested as they fold in so a binary block settles on its first
+     * high byte. */
+    for (; n - i >= 32u; i += 32u) {
+        uint64_t w0, w1, w2, w3, acc;
+
+        memcpy(&w0, p + i, sizeof w0);
+        memcpy(&w1, p + i + 8u, sizeof w1);
+        memcpy(&w2, p + i + 16u, sizeof w2);
+        memcpy(&w3, p + i + 24u, sizeof w3);
+        acc = (w0 | w1) | (w2 | w3);
+        if ((acc & UINT64_C(0x8080808080808080)) != 0u)
+            return 0;
+    }
+    for (; n - i >= 8u; i += 8u) {
+        uint64_t w;
+
+        memcpy(&w, p + i, sizeof w);
+        if ((w & UINT64_C(0x8080808080808080)) != 0u)
+            return 0;
+    }
+    for (; i < n; i++) {
+        if (p[i] > 0x7Fu)
+            return 0;
+    }
+    return 1;
+}
+
+int zpse_tile_is_ascii(const uint8_t *actual, uint16_t nt)
+{
+    return zpse_ascii_scan(actual, (uint32_t)nt);
 }
 
 static uint32_t tile_ascii_group_out(unsigned r)
@@ -307,9 +298,7 @@ static uint64_t tile_ascii_spread8(uint64_t v)
            ((v & UINT64_C(0x00FE000000000000)) << 7);
 }
 
-#if (defined(__x86_64__) || defined(_M_X64)) && !defined(ZPSE_FORCE_SCALAR)
-#define ZPSE_ASCII_HAVE_BMI2 1
-#include <immintrin.h>
+#if ZPSE_ASCII_HAVE_BMI2
 #if defined(__GNUC__) || defined(__clang__)
 #define ZPSE_ASCII_BMI2 __attribute__((target("bmi2")))
 #else
@@ -322,25 +311,18 @@ static uint64_t tile_ascii_spread8(uint64_t v)
  * store -- where the scalar form is 22 ALU ops. The kernels below use the
  * intrinsics directly; this comment is the whole of the BMI2 contract. */
 
-/* Asked once per process: this is the tile path's own dispatch, and the
- * answer cannot change while it runs. MSVC has no builtin for it and takes
- * the scalar form, which is bit-identical. */
+/* The compiler runtime caches the feature bits, so the library keeps no
+ * mutable static here and concurrent encoders do not race. MSVC has no
+ * builtin and takes the scalar form, which is bit-identical. */
 static int tile_ascii_bmi2(void)
 {
-    static int cached = -1;
-
-    if (cached < 0) {
 #if defined(__GNUC__) || defined(__clang__)
-        cached = __builtin_cpu_supports("bmi2") ? 1 : 0;
+    return __builtin_cpu_supports("bmi2") != 0;
 #else
-        cached = 0;
+    return 0;
 #endif
-    }
-    return cached;
 }
-#else
-#define ZPSE_ASCII_HAVE_BMI2 0
-#endif
+#endif /* ZPSE_ASCII_HAVE_BMI2 */
 
 /* ---- The kernels -------------------------------------------------
  *
@@ -357,6 +339,7 @@ static int tile_ascii_bmi2(void)
  * the scalar and BMI2 builds produce identical streams and identical
  * payload lengths, which is what the parity suite checks. */
 
+#if !ZPSE_ASCII_HAVE_SSE2
 static uint32_t tile_ascii_pack_scalar(const uint8_t *in, uint32_t nt,
                                        uint8_t *out)
 {
@@ -391,6 +374,7 @@ static uint32_t tile_ascii_pack_scalar(const uint8_t *in, uint32_t nt,
     }
     return p;
 }
+#endif /* !ZPSE_ASCII_HAVE_SSE2 */
 
 /* Same canonical 7-bit pack as tile_ascii_pack_scalar, with the high-bit OR
  * of every loaded word folded into *hi. The payload bytes are bit-identical;
@@ -433,6 +417,168 @@ static uint32_t tile_ascii_pack_scalar_checked(const uint8_t *in, uint32_t nt,
     return p;
 }
 
+/* ---- SSE2 pack ---------------------------------------------------- */
+#if ZPSE_ASCII_HAVE_SSE2
+/* The scalar compact8 idiom applied to both 64-bit lanes of a __m128i at
+ * once: eight pand + seven psrlq + seven por, all two groups per
+ * instruction. Each lane holds one group's 56 payload bits in bytes 0..6
+ * with a zero hole in byte 7; the low lane stores 8 bytes at p, the high
+ * lane is shifted down 8 bytes and stored at p+7, so its seven payload bytes
+ * splice after the low lane's seven and its trailing zero spills into the
+ * next group's slot. The strict g+2 < groups bound guarantees a following
+ * group overwrites that spill. No pshufb is needed (SSE2). */
+#define ZPSE_ASCII_COMPACT8_128(v) do {                                       \
+    __m128i _a = _mm_and_si128((v), zc0);                                      \
+    __m128i _b = _mm_srli_epi64(_mm_and_si128((v), zc1), 1);                  \
+    __m128i _c = _mm_srli_epi64(_mm_and_si128((v), zc2), 2);                  \
+    __m128i _d = _mm_srli_epi64(_mm_and_si128((v), zc3), 3);                  \
+    __m128i _e = _mm_srli_epi64(_mm_and_si128((v), zc4), 4);                  \
+    __m128i _f = _mm_srli_epi64(_mm_and_si128((v), zc5), 5);                  \
+    __m128i _g = _mm_srli_epi64(_mm_and_si128((v), zc6), 6);                  \
+    __m128i _h = _mm_srli_epi64(_mm_and_si128((v), zc7), 7);                  \
+    (v) = _mm_or_si128(                                                        \
+        _mm_or_si128(_mm_or_si128(_a, _b), _mm_or_si128(_c, _d)),             \
+        _mm_or_si128(_mm_or_si128(_e, _f), _mm_or_si128(_g, _h)));            \
+} while (0)
+
+static uint32_t tile_ascii_pack_sse2(const uint8_t *in, uint32_t nt,
+                                     uint8_t *out)
+{
+    const __m128i zc0 = _mm_set1_epi64x(INT64_C(0x000000000000007F));
+    const __m128i zc1 = _mm_set1_epi64x(INT64_C(0x0000000000007F00));
+    const __m128i zc2 = _mm_set1_epi64x(INT64_C(0x00000000007F0000));
+    const __m128i zc3 = _mm_set1_epi64x(INT64_C(0x000000007F000000));
+    const __m128i zc4 = _mm_set1_epi64x(INT64_C(0x0000007F00000000));
+    const __m128i zc5 = _mm_set1_epi64x(INT64_C(0x00007F0000000000));
+    const __m128i zc6 = _mm_set1_epi64x(INT64_C(0x007F000000000000));
+    const __m128i zc7 = _mm_set1_epi64x(INT64_C(0x7F00000000000000));
+    uint32_t groups = nt >> 3;
+    uint32_t rest = nt - groups * 8u;
+    uint32_t g = 0u;
+    uint32_t p = 0u;
+
+    while (g + 2u < groups) {
+        __m128i w = _mm_loadu_si128(
+            (const __m128i *)(const void *)(in + (size_t)g * 8u));
+        __m128i hi;
+
+        ZPSE_ASCII_COMPACT8_128(w);
+        _mm_storel_epi64((__m128i *)(void *)(out + p), w);
+        hi = _mm_srli_si128(w, 8);
+        _mm_storel_epi64((__m128i *)(void *)(out + p + 7u), hi);
+        p += 14u;
+        g += 2u;
+    }
+    for (; g < groups; g++) {
+        uint64_t w;
+        uint64_t v;
+
+        memcpy(&w, in + (size_t)g * 8u, sizeof w);
+        v = tile_ascii_compact8(w);
+        if (p + 8u <= groups * 7u) {
+            memcpy(out + p, &v, sizeof v);
+        } else {
+            memcpy(out + p, &v, 7u);
+        }
+        p += 7u;
+    }
+    if (rest != 0u) {
+        uint64_t v = tile_ascii_compact8(tile_ascii_gather(in + groups * 8u,
+                                                           rest));
+        uint32_t nb = tile_ascii_group_out(rest);
+        uint32_t k;
+
+        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
+        for (k = 0; k < nb; k++) {
+            out[p++] = (uint8_t)(v >> (8u * k));
+        }
+    }
+    return p;
+}
+#undef ZPSE_ASCII_COMPACT8_128
+#endif /* ZPSE_ASCII_HAVE_SSE2 */
+
+/* ---- AVX2 pack ---------------------------------------------------- */
+#if ZPSE_ASCII_HAVE_AVX2
+/* Applied to each 128-bit lane AFTER compaction. Each 64-bit lane holds
+ * seven packed bytes in bytes 0..6 and a zero in byte 7; this drops both
+ * holes so the four groups' 28 payload bytes land contiguously. 0xFF zeroes
+ * the two don't-care positions. */
+static const uint8_t tile_ascii_shuf_compact[16] = {
+     0,  1,  2,  3,  4,  5,  6,  8,
+     9, 10, 11, 12, 13, 14, 255, 255
+};
+
+static ZPSE_ASCII_AVX2 uint32_t tile_ascii_pack_avx2(const uint8_t *in,
+                                                     uint32_t nt,
+                                                     uint8_t *out)
+{
+    /* Unsigned weights times signed ASCII: pairs fit in 14 bits. */
+    const __m256i pairs = _mm256_set1_epi16(-32767); /* 01 80 */
+    const __m256i quads = _mm256_set1_epi32(0x40000001);
+    const __m256i low = _mm256_set1_epi64x(0x0fffffff);
+    const __m128i zmask = _mm_loadu_si128(
+        (const __m128i *)(const void *)tile_ascii_shuf_compact);
+    const __m256i zshuf = _mm256_broadcastsi128_si256(zmask);
+    uint32_t groups = nt >> 3;
+    uint32_t rest = nt - groups * 8u;
+    uint32_t g = 0u;
+    uint32_t p = 0u;
+
+    while (g + 4u < groups) {
+        __m256i w = _mm256_loadu_si256(
+            (const __m256i *)(const void *)(in + (size_t)g * 8u));
+        __m128i hi;
+
+        w = _mm256_maddubs_epi16(pairs, w);
+        w = _mm256_madd_epi16(w, quads);
+        w = _mm256_or_si256(_mm256_and_si256(w, low),
+                            _mm256_andnot_si256(low, _mm256_srli_epi64(w, 4)));
+        w = _mm256_shuffle_epi8(w, zshuf);
+        /* Each 128-bit lane holds 14 payload bytes and two zero holes. The
+         * two stores splice them into 28 contiguous bytes: the low lane
+         * lands at p, the high lane at p+14, so its first 14 bytes overwrite
+         * the low lane's holes. Each store spills 2 spare bytes at p+14 and
+         * p+28; the strict < bound guarantees a following group overwrites
+         * them. */
+        _mm_storeu_si128((__m128i *)(void *)(out + p),
+                         _mm256_castsi256_si128(w));
+        hi = _mm256_extracti128_si256(w, 1);
+        _mm_storeu_si128((__m128i *)(void *)(out + p + 14u), hi);
+        p += 28u;
+        g += 4u;
+    }
+    for (; g < groups; g++) {
+        uint64_t w;
+        uint64_t v;
+
+        memcpy(&w, in + (size_t)g * 8u, sizeof w);
+        v = tile_ascii_compact8(w);
+        if (p + 8u <= groups * 7u) {
+            memcpy(out + p, &v, sizeof v);
+        } else {
+            memcpy(out + p, &v, 7u);
+        }
+        p += 7u;
+    }
+    if (rest != 0u) {
+        uint64_t v = tile_ascii_compact8(tile_ascii_gather(in + groups * 8u,
+                                                           rest));
+        uint32_t nb = tile_ascii_group_out(rest);
+        uint32_t k;
+
+        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
+        for (k = 0; k < nb; k++) {
+            out[p++] = (uint8_t)(v >> (8u * k));
+        }
+    }
+    return p;
+}
+#endif /* ZPSE_ASCII_HAVE_AVX2 */
+
+#if !ZPSE_ASCII_HAVE_SSE2
+/* Portable reference. The stream entry point checks in_len >= expected
+ * before calling, so every read below stays inside the input. */
 static void tile_ascii_unpack_scalar(const uint8_t *in, uint32_t in_len,
                                      uint8_t *out, uint32_t nt)
 {
@@ -465,6 +611,7 @@ static void tile_ascii_unpack_scalar(const uint8_t *in, uint32_t in_len,
         }
     }
 }
+#endif /* !ZPSE_ASCII_HAVE_SSE2 */
 
 #if ZPSE_ASCII_HAVE_BMI2
 
@@ -676,17 +823,268 @@ static ZPSE_ASCII_BMI2 void tile_ascii_unpack_bmi2_body(const uint8_t *in,
     }
 }
 
+#endif /* ZPSE_ASCII_HAVE_BMI2 */
+
+/* ---- Vector unpack ------------------------------------------------ */
+#if ZPSE_ASCII_HAVE_AVX2
+/* Non-temporal decode stores need an sfence to make them visible, so below
+ * this output length prefer cacheable writes. */
+#define ZPSE_ASCII_NT_MIN 65536u
+
+/* Unpack one group: build a 16-bit window per output byte with vpshufb,
+ * extract its 7-bit field with vpsrlvd, gather byte 0 of each 32-bit lane
+ * with a second vpshufb, then splice the two 128-bit halves into one 8-byte
+ * value. Byte 7 of the source is a don't-care (the field's top bit is
+ * masked away), so one 8-byte load per group needs no extra masking. */
+static const int8_t tile_ascii_unpack_pos[32] = {
+     0,  1, -128, -128,   0,  1, -128, -128,
+     1,  2, -128, -128,   2,  3, -128, -128,
+     3,  4, -128, -128,   4,  5, -128, -128,
+     5,  6, -128, -128,   6,  7, -128, -128
+};
+static const int32_t tile_ascii_unpack_shift[8] = {
+     0, 7, 6, 5, 4, 3, 2, 1
+};
+static const int8_t tile_ascii_unpack_gather[32] = {
+     0,  4,  8, 12, -128, -128, -128, -128,
+    -128, -128, -128, -128, -128, -128, -128, -128,
+     0,  4,  8, 12, -128, -128, -128, -128,
+    -128, -128, -128, -128, -128, -128, -128, -128
+};
+
+#define ZPSE_ASCII_UNPACK8_AVX2(ip, rd) do {                                   \
+    __m256i _pb = _mm256_broadcastsi128_si256(                                 \
+        _mm_loadl_epi64((const __m128i *)(const void *)(ip)));                 \
+    __m256i _w = _mm256_shuffle_epi8(_pb, _mm256_loadu_si256(                  \
+        (const __m256i *)(const void *)tile_ascii_unpack_pos));                \
+    __m256i _t = _mm256_srlv_epi32(_w, _mm256_loadu_si256(                     \
+        (const __m256i *)(const void *)tile_ascii_unpack_shift));              \
+    _t = _mm256_and_si256(_t, _mm256_set1_epi32(0x7f));                        \
+    __m256i _pk = _mm256_shuffle_epi8(_t, _mm256_loadu_si256(                  \
+        (const __m256i *)(const void *)tile_ascii_unpack_gather));             \
+    (rd) = _mm_or_si128(_mm256_castsi256_si128(_pk),                           \
+        _mm_slli_si128(_mm256_extracti128_si256(_pk, 1), 4));                  \
+} while (0)
+
+static ZPSE_ASCII_AVX2 void tile_ascii_unpack_avx2(const uint8_t *in,
+                                                   uint32_t in_len,
+                                                   uint8_t *out, uint32_t nt)
+{
+    uint32_t groups = nt >> 3;
+    uint32_t rest = nt - groups * 8u;
+    uint32_t g = 0u;
+    uint32_t p = 0u;
+
+    /* Each half holds two packed groups. Shift each 16-bit window left by
+     * 8 minus the bit offset, then take bits 8..14. */
+    const __m256i pos = _mm256_broadcastsi128_si256(_mm_setr_epi8(
+        0,1, 0,1, 1,2, 2,3, 3,4, 4,5, 5,6, 6,7));
+    const __m256i pos2 = _mm256_add_epi8(pos, _mm256_set1_epi8(7));
+    const __m256i scale = _mm256_broadcastsi128_si256(
+        _mm_setr_epi16(256,2,4,8,16,32,64,128));
+    const __m256i mask = _mm256_set1_epi16(127);
+
+    while (groups - g >= 4u && in_len - p >= 30u) {
+        const uint8_t *q = in + p;
+        __m256i x = _mm256_inserti128_si256(_mm256_castsi128_si256(
+            _mm_loadu_si128((const __m128i *)(const void *)q)),
+            _mm_loadu_si128((const __m128i *)(const void *)(q + 14)), 1);
+        __m256i a = _mm256_shuffle_epi8(x, pos);
+        __m256i b = _mm256_shuffle_epi8(x, pos2);
+
+        a = _mm256_srli_epi16(_mm256_mullo_epi16(a, scale), 8);
+        b = _mm256_srli_epi16(_mm256_mullo_epi16(b, scale), 8);
+        x = _mm256_packus_epi16(_mm256_and_si256(a, mask),
+                                _mm256_and_si256(b, mask));
+        _mm256_storeu_si256((__m256i *)(void *)(out + (size_t)g * 8u), x);
+        g += 4u;
+        p += 28u;
+    }
+    for (; g < groups; g++) {
+        uint64_t v;
+        uint64_t w;
+
+        if (p + 8u <= in_len) {
+            memcpy(&v, in + p, sizeof v);
+        } else {
+            v = tile_ascii_gather(in + p, 7u);
+        }
+        w = tile_ascii_spread8(v);
+        memcpy(out + (size_t)g * 8u, &w, sizeof w);
+        p += 7u;
+    }
+    if (rest != 0u) {
+        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
+        uint64_t w = tile_ascii_spread8(v);
+        uint32_t k;
+
+        for (k = 0; k < rest; k++) {
+            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
+        }
+    }
+}
+
+/* Non-temporal form: eight groups (56 input, 64 output) are assembled in
+ * registers and emitted as four 16-byte streaming stores. The caller
+ * guarantees out is 32-byte aligned and out_n >= ZPSE_ASCII_NT_MIN; p
+ * advances in multiples of 56 and g in multiples of 8, so every store ends
+ * at (g+8)*8 <= groups*8 <= out_n and never reaches the tail or a canary.
+ * The p+56 < in_len guard keeps the last 8-byte load inside the buffer. The
+ * sfence before the scalar tail drains the write-combining buffers. */
+static ZPSE_ASCII_AVX2 void tile_ascii_unpack_avx2_nt(const uint8_t *in,
+                                                      uint32_t in_len,
+                                                      uint8_t *out,
+                                                      uint32_t nt)
+{
+    uint32_t groups = nt >> 3;
+    uint32_t rest = nt - groups * 8u;
+    uint32_t g = 0u;
+    uint32_t p = 0u;
+
+    while (g + 8u <= groups && p + 56u < in_len) {
+        __m128i a, b, c, d, lo, hi;
+
+        ZPSE_ASCII_UNPACK8_AVX2(in + p,       a);
+        ZPSE_ASCII_UNPACK8_AVX2(in + p +  7u, b);
+        ZPSE_ASCII_UNPACK8_AVX2(in + p + 14u, c);
+        ZPSE_ASCII_UNPACK8_AVX2(in + p + 21u, d);
+        lo = _mm_or_si128(a, _mm_slli_si128(b, 8));
+        hi = _mm_or_si128(c, _mm_slli_si128(d, 8));
+        _mm_stream_si128((__m128i *)(void *)(out + (size_t)g * 8u), lo);
+        _mm_stream_si128((__m128i *)(void *)(out + (size_t)g * 8u + 16u), hi);
+
+        ZPSE_ASCII_UNPACK8_AVX2(in + p + 28u, a);
+        ZPSE_ASCII_UNPACK8_AVX2(in + p + 35u, b);
+        ZPSE_ASCII_UNPACK8_AVX2(in + p + 42u, c);
+        ZPSE_ASCII_UNPACK8_AVX2(in + p + 49u, d);
+        lo = _mm_or_si128(a, _mm_slli_si128(b, 8));
+        hi = _mm_or_si128(c, _mm_slli_si128(d, 8));
+        _mm_stream_si128((__m128i *)(void *)(out + (size_t)g * 8u + 32u), lo);
+        _mm_stream_si128((__m128i *)(void *)(out + (size_t)g * 8u + 48u), hi);
+        g += 8u;
+        p += 56u;
+    }
+    _mm_sfence();
+    for (; g < groups; g++) {
+        uint64_t v;
+        uint64_t w;
+
+        if (p + 8u <= in_len) {
+            memcpy(&v, in + p, sizeof v);
+        } else {
+            v = tile_ascii_gather(in + p, 7u);
+        }
+        w = tile_ascii_spread8(v);
+        memcpy(out + (size_t)g * 8u, &w, sizeof w);
+        p += 7u;
+    }
+    if (rest != 0u) {
+        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
+        uint64_t w = tile_ascii_spread8(v);
+        uint32_t k;
+
+        for (k = 0; k < rest; k++) {
+            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
+        }
+    }
+}
+#undef ZPSE_ASCII_UNPACK8_AVX2
+#endif /* ZPSE_ASCII_HAVE_AVX2 */
+
+#if ZPSE_ASCII_HAVE_SSE2
+/* spread8 on both 64-bit lanes of a __m128i. Two 8-byte loads rebuild one
+ * group per lane: the low lane is group g (bytes p..p+6), the high lane is
+ * group g+1 shifted up with _mm_slli_si128. Byte 7 of each lane is a don't
+ * care that spread8 masks away, so the overlapping loads need no masking.
+ * One 16-byte store emits the 16 decompressed bytes. */
+#define ZPSE_ASCII_SPREAD8_128(v) do {                                        \
+    __m128i _a = _mm_and_si128((v), zc0);                                      \
+    __m128i _b = _mm_slli_epi64(_mm_and_si128((v), zc1), 1);                  \
+    __m128i _c = _mm_slli_epi64(_mm_and_si128((v), zc2), 2);                  \
+    __m128i _d = _mm_slli_epi64(_mm_and_si128((v), zc3), 3);                  \
+    __m128i _e = _mm_slli_epi64(_mm_and_si128((v), zc4), 4);                  \
+    __m128i _f = _mm_slli_epi64(_mm_and_si128((v), zc5), 5);                  \
+    __m128i _g = _mm_slli_epi64(_mm_and_si128((v), zc6), 6);                  \
+    __m128i _h = _mm_slli_epi64(_mm_and_si128((v), zc7), 7);                  \
+    (v) = _mm_or_si128(                                                        \
+        _mm_or_si128(_mm_or_si128(_a, _b), _mm_or_si128(_c, _d)),             \
+        _mm_or_si128(_mm_or_si128(_e, _f), _mm_or_si128(_g, _h)));            \
+} while (0)
+
+static void tile_ascii_unpack_sse2(const uint8_t *in, uint32_t in_len,
+                                   uint8_t *out, uint32_t nt)
+{
+    const __m128i zc0 = _mm_set1_epi64x(INT64_C(0x000000000000007F));
+    const __m128i zc1 = _mm_set1_epi64x(INT64_C(0x0000000000003F80));
+    const __m128i zc2 = _mm_set1_epi64x(INT64_C(0x00000000001FC000));
+    const __m128i zc3 = _mm_set1_epi64x(INT64_C(0x000000000FE00000));
+    const __m128i zc4 = _mm_set1_epi64x(INT64_C(0x00000007F0000000));
+    const __m128i zc5 = _mm_set1_epi64x(INT64_C(0x000003F800000000));
+    const __m128i zc6 = _mm_set1_epi64x(INT64_C(0x0001FC0000000000));
+    const __m128i zc7 = _mm_set1_epi64x(INT64_C(0x00FE000000000000));
+    uint32_t groups = nt >> 3;
+    uint32_t rest = nt - groups * 8u;
+    uint32_t g = 0u;
+    uint32_t p = 0u;
+
+    while (g + 2u < groups) {
+        __m128i a = _mm_loadl_epi64(
+            (const __m128i *)(const void *)(in + p));
+        __m128i b = _mm_slli_si128(
+            _mm_loadl_epi64((const __m128i *)(const void *)(in + p + 7u)), 8);
+        __m128i v = _mm_or_si128(a, b);
+
+        ZPSE_ASCII_SPREAD8_128(v);
+        _mm_storeu_si128((__m128i *)(void *)(out + (size_t)g * 8u), v);
+        g += 2u;
+        p += 14u;
+    }
+    for (; g < groups; g++) {
+        uint64_t v;
+        uint64_t w;
+
+        if (p + 8u <= in_len) {
+            memcpy(&v, in + p, sizeof v);
+        } else {
+            v = tile_ascii_gather(in + p, 7u);
+        }
+        w = tile_ascii_spread8(v);
+        memcpy(out + (size_t)g * 8u, &w, sizeof w);
+        p += 7u;
+    }
+    if (rest != 0u) {
+        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
+        uint64_t w = tile_ascii_spread8(v);
+        uint32_t k;
+
+        for (k = 0; k < rest; k++) {
+            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
+        }
+    }
+}
+#undef ZPSE_ASCII_SPREAD8_128
+#endif /* ZPSE_ASCII_HAVE_SSE2 */
+
 uint32_t zpse_ascii_pack_stream(const uint8_t *in, uint32_t n, uint8_t *out)
 {
-    /* The pack kernels do overlapping 8-byte stores that stay inside the
-     * packed length except possibly the last one, which may reach up to 7
-     * bytes past it (see the comment at tile_ascii_pack_bmi2_body). The
-     * caller MUST reserve zpse_ascii_len(n) + 8 bytes of output scratch. */
-    if (n == 0u)
+    /* Every kernel writes exactly n - (n>>3) payload bytes: the overlapping
+     * stores of one group are always overwritten by the next group's store,
+     * and the last group is stored at its exact length. */
+    if (in == NULL || out == NULL || n == 0u)
         return 0u;
-    (void)(tile_ascii_bmi2() ? tile_ascii_pack_bmi2_body(in, n, out)
-                             : tile_ascii_pack_scalar(in, n, out));
-    return n - (n >> 3);
+#if ZPSE_ASCII_HAVE_BMI2
+    if (tile_ascii_bmi2())
+        return tile_ascii_pack_bmi2_body(in, n, out);
+#endif
+#if ZPSE_ASCII_HAVE_AVX2
+    if ((ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u)
+        return tile_ascii_pack_avx2(in, n, out);
+#endif
+#if ZPSE_ASCII_HAVE_SSE2
+    return tile_ascii_pack_sse2(in, n, out);
+#else
+    return tile_ascii_pack_scalar(in, n, out);
+#endif
 }
 
 uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
@@ -694,13 +1092,22 @@ uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
 {
     uint64_t hi = 0u;
 
+    if (all_ascii == NULL)
+        return 0u;
     if (n == 0u) {
         *all_ascii = 1;
         return 0u;
     }
+    if (in == NULL || out == NULL) {
+        *all_ascii = 0;
+        return 0u;
+    }
+#if ZPSE_ASCII_HAVE_BMI2
     if (tile_ascii_bmi2()) {
         (void)tile_ascii_pack_bmi2_body_checked(in, n, out, &hi);
-    } else {
+    } else
+#endif
+    {
         (void)tile_ascii_pack_scalar_checked(in, n, out, &hi);
     }
     *all_ascii = (hi & UINT64_C(0x8080808080808080)) == 0u ? 1 : 0;
@@ -715,54 +1122,34 @@ static uint32_t tile_ascii_pack(const uint8_t *in, uint32_t nt, uint8_t *out)
 void zpse_ascii_unpack_stream(const uint8_t *in, uint32_t in_len,
                               uint8_t *out, uint32_t out_n)
 {
+    uint32_t need;
+
+    if (in == NULL || out == NULL || out_n == 0u)
+        return;
+    need = out_n - (out_n >> 3);
+    if (in_len < need)
+        return; /* truncated payload: write nothing */
+#if ZPSE_ASCII_HAVE_AVX2
+    if ((ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_AVX2) != 0u) {
+        if (out_n >= ZPSE_ASCII_NT_MIN && ((uintptr_t)out & 31u) == 0u) {
+            tile_ascii_unpack_avx2_nt(in, in_len, out, out_n);
+        } else {
+            tile_ascii_unpack_avx2(in, in_len, out, out_n);
+        }
+        return;
+    }
+#endif
+#if ZPSE_ASCII_HAVE_BMI2
     if (tile_ascii_bmi2()) {
         tile_ascii_unpack_bmi2_body(in, in_len, out, out_n);
-    } else {
-        tile_ascii_unpack_scalar(in, in_len, out, out_n);
+        return;
     }
-}
-
-void zpse_tile_ascii_unpack(const uint8_t *in, uint32_t in_len,
-                            uint8_t *out, uint16_t nt)
-{
-    zpse_ascii_unpack_stream(in, in_len, out, (uint32_t)nt);
-}
-
-#else /* !ZPSE_ASCII_HAVE_BMI2 */
-
-uint32_t zpse_ascii_pack_stream(const uint8_t *in, uint32_t n, uint8_t *out)
-{
-    /* The scalar kernel's stores likewise stay inside the packed length
-     * except possibly the last one, so the caller reserves +8 scratch. */
-    if (n == 0u)
-        return 0u;
-    (void)tile_ascii_pack_scalar(in, n, out);
-    return n - (n >> 3);
-}
-
-uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
-                                 int *all_ascii)
-{
-    uint64_t hi = 0u;
-
-    if (n == 0u) {
-        *all_ascii = 1;
-        return 0u;
-    }
-    (void)tile_ascii_pack_scalar_checked(in, n, out, &hi);
-    *all_ascii = (hi & UINT64_C(0x8080808080808080)) == 0u ? 1 : 0;
-    return n - (n >> 3);
-}
-
-static uint32_t tile_ascii_pack(const uint8_t *in, uint32_t nt, uint8_t *out)
-{
-    return zpse_ascii_pack_stream(in, nt, out);
-}
-
-void zpse_ascii_unpack_stream(const uint8_t *in, uint32_t in_len,
-                              uint8_t *out, uint32_t out_n)
-{
+#endif
+#if ZPSE_ASCII_HAVE_SSE2
+    tile_ascii_unpack_sse2(in, in_len, out, out_n);
+#else
     tile_ascii_unpack_scalar(in, in_len, out, out_n);
+#endif
 }
 
 void zpse_tile_ascii_unpack(const uint8_t *in, uint32_t in_len,
@@ -770,8 +1157,6 @@ void zpse_tile_ascii_unpack(const uint8_t *in, uint32_t in_len,
 {
     zpse_ascii_unpack_stream(in, in_len, out, (uint32_t)nt);
 }
-
-#endif /* ZPSE_ASCII_HAVE_BMI2 */
 
 int zpse_tile_pack_ascii(const uint8_t *actual, uint16_t nt,
                          uint8_t *record_out, uint32_t record_cap)
