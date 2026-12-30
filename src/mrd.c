@@ -23,7 +23,7 @@
 
 #include "zpse/mrd.h"
 
-#include "zpse/bits.h"
+#include "wf_internal.h"
 
 #include <string.h>
 
@@ -35,54 +35,6 @@
 #define MRD_MARKER 0x80u
 #define MRD_MIN_RUN 16u
 #define MRD_MAX_RUN 65535u
-
-static int32_t mrd_delta(uint16_t cur, uint16_t prev)
-{
-    int32_t d = (int32_t)cur - (int32_t)prev;
-    if (d > 32767) d -= 65536;
-    else if (d < -32768) d += 65536;
-    return d;
-}
-
-static int mrd_fits(int32_t d)
-{
-    return d >= -127 && d <= 127;
-}
-
-/* Verbatim prefix probe, copied from DPCM1. On mr the header is 9092 bytes
- * (>4096) and the signal's mean |delta| is ~11 (<18), so this returns 0 -- the
- * entire mr file is decoded as int16 samples with no prefix. */
-static uint32_t mrd_prefix(const uint8_t *in, uint32_t n)
-{
-    uint32_t lim = n - 2u;
-    uint32_t p;
-
-    if (lim > 4096u) lim = 4096u;
-    for (p = 16u; p <= lim; p += 2u) {
-        uint32_t k, fit = 0u, sumabs = 0u;
-        uint16_t prev;
-
-        if (p + 130u > n) break;
-        if (in[p] == 0u && in[p + 1u] == 0u) continue;
-        for (k = 0u; k < 16u; ++k) {
-            if (in[p - 16u + k] != 0u) break;
-        }
-        if (k != 16u) continue;
-
-        prev = zpse_load_u16le(in + p);
-        for (k = 0u; k < 64u; ++k) {
-            uint16_t s = zpse_load_u16le(in + p + 2u * (k + 1u));
-            int32_t d = mrd_delta(s, prev);
-            if (mrd_fits(d)) ++fit;
-            sumabs += (uint32_t)(d < 0 ? -d : d);
-            prev = s;
-        }
-        if (fit >= 60u && sumabs >= 18u * 64u && sumabs <= 200u * 64u) {
-            return p;
-        }
-    }
-    return 0u;
-}
 
 /* Content gate. Necessary conditions, all integer comparisons:
  *   >=95% of sampled deltas fit int8,
@@ -98,9 +50,9 @@ static int mrd_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
     if (step == 0u) step = 1u;
     for (s = 0u; s < sample; ++s) {
         uint32_t at = prefix + 2u * (s * step);
-        int32_t d = mrd_delta(zpse_load_u16le(in + at + 2u),
+        int32_t d = zpse_wf_delta16(zpse_load_u16le(in + at + 2u),
                               zpse_load_u16le(in + at));
-        if (mrd_fits(d)) ++fit;
+        if (zpse_wf_fits_i8(d)) ++fit;
         sumabs += (uint32_t)(d < 0 ? -d : d);
         if (d == 0) ++zeros;
     }
@@ -159,7 +111,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
     if (in == 0 || out == 0 || out_len == 0) return ZPSE_MRD_DECLINE;
     if (n < 4u || (n & 1u) != 0u) return ZPSE_MRD_DECLINE;
 
-    prefix = mrd_prefix(in, n);
+    prefix = zpse_wf_prefix_probe(in, n);
     if ((prefix & 1u) != 0u || prefix > n - 2u) return ZPSE_MRD_DECLINE;
     ns = n / 2u - prefix / 2u;
     if (ns < 2u) return ZPSE_MRD_DECLINE;
@@ -171,7 +123,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
         zero_run = 0u;
         for (i = 1u; i < ns; ++i) {
             uint16_t s = zpse_load_u16le(in + prefix + 2u * i);
-            int32_t d = mrd_delta(s, prev);
+            int32_t d = zpse_wf_delta16(s, prev);
 
             if (d == 0) {
                 ++zero_run;
@@ -183,7 +135,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
                     ctrl_len += zero_run; /* literal zero bytes */
                 }
                 zero_run = 0u;
-                if (mrd_fits(d)) {
+                if (zpse_wf_fits_i8(d)) {
                     ++ctrl_len;
                 } else {
                     ++ctrl_len; /* escape placeholder 0x00 */
@@ -218,7 +170,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
         uint16_t prev = zpse_load_u16le(in + prefix);
         for (i = 1u; i < ns; ++i) {
             uint16_t s = zpse_load_u16le(in + prefix + 2u * i);
-            int32_t d = mrd_delta(s, prev);
+            int32_t d = zpse_wf_delta16(s, prev);
 
             if (d == 0) {
                 ++zero_run;
@@ -231,7 +183,7 @@ int zpse_mrd_encode(const uint8_t *in, uint32_t n,
                     ctrl_off += zero_run;
                 }
                 zero_run = 0u;
-                if (mrd_fits(d)) {
+                if (zpse_wf_fits_i8(d)) {
                     cs[ctrl_off++] = (uint8_t)(int8_t)d;
                 } else {
                     cs[ctrl_off++] = 0u; /* escape placeholder */

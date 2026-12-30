@@ -8,7 +8,63 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "zpse/bits.h"
 #include "zpse/constants.h"
+
+/* Shared 16-bit sample helpers for the whole-frame DPCM codecs (DPCM1 and
+ * MRD). The prefix probe and fit test are kept identical so both codecs
+ * make the same content gate decision on the same input. */
+static inline int32_t zpse_wf_delta16(uint16_t cur, uint16_t prev)
+{
+    int32_t d = (int32_t)cur - (int32_t)prev;
+
+    if (d > 32767) d -= 65536;
+    else if (d < -32768) d += 65536;
+    return d;
+}
+
+static inline int zpse_wf_fits_i8(int32_t d)
+{
+    return d >= -127 && d <= 127;
+}
+
+/* Smallest even p <= min(4096, n-2) where the 16 bytes [p-16,p) are all zero,
+ * the sample at p is nonzero, and the next 64 deltas have at least 60 int8
+ * fits with mean |delta| in [18,200]. Returns 0 when no such boundary exists.
+ * On the Silesia x-ray file this returns 240, the end of its header. */
+static inline uint32_t zpse_wf_prefix_probe(const uint8_t *in, uint32_t n)
+{
+    uint32_t lim = n - 2u;
+    uint32_t p;
+
+    if (lim > 4096u) lim = 4096u;
+    for (p = 16u; p <= lim; p += 2u) {
+        uint32_t k, fit = 0u, sumabs = 0u;
+        uint16_t prev;
+
+        /* Need sample[p .. p+128] for 64 deltas (65 samples). */
+        if (p + 130u > n) break;
+        if (in[p] == 0u && in[p + 1u] == 0u) continue;
+        for (k = 0u; k < 16u; ++k) {
+            if (in[p - 16u + k] != 0u) break;
+        }
+        if (k != 16u) continue;
+
+        prev = zpse_load_u16le(in + p);
+        for (k = 0u; k < 64u; ++k) {
+            uint16_t s = zpse_load_u16le(in + p + 2u * (k + 1u));
+            int32_t d = zpse_wf_delta16(s, prev);
+
+            if (zpse_wf_fits_i8(d)) ++fit;
+            sumabs += (uint32_t)(d < 0 ? -d : d);
+            prev = s;
+        }
+        if (fit >= 60u && sumabs >= 18u * 64u && sumabs <= 200u * 64u) {
+            return p;
+        }
+    }
+    return 0u;
+}
 
 /* Whole-frame codec flags. These five bits are private to the frame API and
  * parallel encode rather than in a public header. They sit above every

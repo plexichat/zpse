@@ -18,7 +18,7 @@
 
 #include "zpse/dpcm1.h"
 
-#include "zpse/bits.h"
+#include "wf_internal.h"
 
 #include <string.h>
 
@@ -26,63 +26,6 @@
 #define DPCM1_SIMD 1
 #include <emmintrin.h> /* SSE2: baseline on every x86 target we build for */
 #endif
-
-/* Wrap a 32-bit sample difference into the signed 16-bit predictor domain. */
-static int32_t dpcm1_delta(uint16_t cur, uint16_t prev)
-{
-    int32_t d = (int32_t)cur - (int32_t)prev;
-
-    if (d > 32767) d -= 65536;
-    else if (d < -32768) d += 65536;
-    return d;
-}
-
-/* Is a delta representable by one signed delta byte? The measured prototype
- * used [-127,127]; keeping that exact range reproduces its fit counts and
- * escape table, which the reported sizes and gate verdicts depend on. */
-static int dpcm1_fits(int32_t d)
-{
-    return d >= -127 && d <= 127;
-}
-
-/* Smallest even p <= min(4096, n-2) where the 16 bytes [p-16,p) are all zero,
- * the sample at p is nonzero (so p is the end of the zero run, the start of
- * the signal), and the next 64 deltas have at least 60 int8 fits with mean
- * |delta| in [18,200]. Returns 0 when no such boundary exists. On the Silesia
- * x-ray file this returns 240, the length of its header. */
-static uint32_t dpcm1_prefix(const uint8_t *in, uint32_t n)
-{
-    uint32_t lim = n - 2u;
-    uint32_t p;
-
-    if (lim > 4096u) lim = 4096u;
-    for (p = 16u; p <= lim; p += 2u) {
-        uint32_t k, fit = 0u, sumabs = 0u;
-        uint16_t prev;
-
-        /* Need sample[p .. p+128] for 64 deltas (65 samples). */
-        if (p + 130u > n) break;
-        if (in[p] == 0u && in[p + 1u] == 0u) continue;
-        for (k = 0u; k < 16u; ++k) {
-            if (in[p - 16u + k] != 0u) break;
-        }
-        if (k != 16u) continue;
-
-        prev = zpse_load_u16le(in + p);
-        for (k = 0u; k < 64u; ++k) {
-            uint16_t s = zpse_load_u16le(in + p + 2u * (k + 1u));
-            int32_t d = dpcm1_delta(s, prev);
-
-            if (dpcm1_fits(d)) ++fit;
-            sumabs += (uint32_t)(d < 0 ? -d : d);
-            prev = s;
-        }
-        if (fit >= 60u && sumabs >= 18u * 64u && sumabs <= 200u * 64u) {
-            return p;
-        }
-    }
-    return 0u;
-}
 
 /* Necessary condition for commit, sampled evenly from the first sample after
  * the prefix. Both thresholds are integer comparisons: 90% fit and mean
@@ -97,10 +40,10 @@ static int dpcm1_gate(const uint8_t *in, uint32_t prefix, uint32_t ns)
     if (step == 0u) step = 1u;
     for (s = 0u; s < sample; ++s) {
         uint32_t at = prefix + 2u * (s * step);
-        int32_t d = dpcm1_delta(zpse_load_u16le(in + at + 2u),
+        int32_t d = zpse_wf_delta16(zpse_load_u16le(in + at + 2u),
                                 zpse_load_u16le(in + at));
 
-        if (dpcm1_fits(d)) ++fit;
+        if (zpse_wf_fits_i8(d)) ++fit;
         sumabs += (uint32_t)(d < 0 ? -d : d);
     }
     return (fit * 10u >= sample * 9u && sumabs >= 18u * sample);
@@ -118,7 +61,7 @@ int zpse_dpcm1_encode(const uint8_t *in, uint32_t n,
     if (in == 0 || out == 0 || out_len == 0) return ZPSE_DPCM1_DECLINE;
     if (n < 4u || (n & 1u) != 0u) return ZPSE_DPCM1_DECLINE;
 
-    prefix = dpcm1_prefix(in, n);
+    prefix = zpse_wf_prefix_probe(in, n);
     if ((prefix & 1u) != 0u || prefix > n - 2u) return ZPSE_DPCM1_DECLINE;
     ns = n / 2u - prefix / 2u;
     if (ns < 2u) return ZPSE_DPCM1_DECLINE;
@@ -131,9 +74,9 @@ int zpse_dpcm1_encode(const uint8_t *in, uint32_t n,
     prev = first;
     for (i = 1u; i < ns; ++i) {
         uint16_t s = zpse_load_u16le(in + prefix + 2u * i);
-        int32_t d = dpcm1_delta(s, prev);
+        int32_t d = zpse_wf_delta16(s, prev);
 
-        if (!dpcm1_fits(d)) ++ne;
+        if (!zpse_wf_fits_i8(d)) ++ne;
         prev = s;
     }
     need = (uint64_t)ZPSE_DPCM1_HEADER_SIZE + (uint64_t)prefix +
@@ -159,9 +102,9 @@ int zpse_dpcm1_encode(const uint8_t *in, uint32_t n,
     prev = first;
     for (i = 1u; i < ns; ++i) {
         uint16_t s = zpse_load_u16le(in + prefix + 2u * i);
-        int32_t d = dpcm1_delta(s, prev);
+        int32_t d = zpse_wf_delta16(s, prev);
 
-        if (dpcm1_fits(d)) {
+        if (zpse_wf_fits_i8(d)) {
             delta[i - 1u] = (uint8_t)(int8_t)d;
         } else {
             delta[i - 1u] = 0u;
