@@ -322,6 +322,84 @@ static int tile_ascii_bmi2(void)
 }
 #endif /* ZPSE_ASCII_HAVE_BMI2 */
 
+/* Shared tails and scalar group loops for the ASCII kernels. The wide
+ * vector loops stay inside each kernel; these helpers finish the remaining
+ * full groups and the final short group after the wide loop stops. */
+static uint32_t tile_ascii_pack_groups_compact(const uint8_t *in, uint32_t g,
+                                               uint32_t groups, uint8_t *out,
+                                               uint32_t p, uint64_t *hi)
+{
+    for (; g < groups; g++) {
+        uint64_t w;
+        uint64_t v;
+
+        memcpy(&w, in + (size_t)g * 8u, sizeof w);
+        if (hi != NULL)
+            *hi |= w;
+        v = tile_ascii_compact8(w);
+        if (p + 8u <= groups * 7u) {
+            memcpy(out + p, &v, sizeof v); /* the byte past is rewritten */
+        } else {
+            memcpy(out + p, &v, 7u);
+        }
+        p += 7u;
+    }
+    return p;
+}
+
+static uint32_t tile_ascii_unpack_groups_spread(const uint8_t *in,
+                                                uint32_t in_len, uint32_t g,
+                                                uint32_t groups, uint8_t *out,
+                                                uint32_t p)
+{
+    for (; g < groups; g++) {
+        uint64_t v;
+        uint64_t w;
+
+        if (p + 8u <= in_len) {
+            memcpy(&v, in + p, sizeof v); /* byte 7 is ignored */
+        } else {
+            v = tile_ascii_gather(in + p, 7u);
+        }
+        w = tile_ascii_spread8(v);
+        memcpy(out + (size_t)g * 8u, &w, sizeof w);
+        p += 7u;
+    }
+    return p;
+}
+
+/* Pack the final short group (0 < rest < 8). If hi is not NULL, OR the
+ * gathered input word into *hi for the checked pack. Returns bytes written. */
+static uint32_t tile_ascii_pack_tail(const uint8_t *in, uint32_t rest,
+                                     uint8_t *out, uint64_t *hi)
+{
+    uint64_t w = tile_ascii_gather(in, rest);
+    uint64_t v = tile_ascii_compact8(w);
+    uint32_t nb = tile_ascii_group_out(rest);
+    uint32_t k;
+
+    if (hi != NULL)
+        *hi |= w;
+    v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
+    for (k = 0; k < nb; k++) {
+        out[k] = (uint8_t)(v >> (8u * k));
+    }
+    return nb;
+}
+
+/* Unpack the final short group (0 < rest < 8) into out[0..rest). */
+static void tile_ascii_unpack_tail(const uint8_t *in, uint32_t rest,
+                                   uint8_t *out)
+{
+    uint64_t v = tile_ascii_gather(in, tile_ascii_group_out(rest));
+    uint64_t w = tile_ascii_spread8(v);
+    uint32_t k;
+
+    for (k = 0; k < rest; k++) {
+        out[k] = (uint8_t)(w >> (8u * k));
+    }
+}
+
 /* ---- The kernels -------------------------------------------------
  *
  * Both directions work a full eight-byte group at a time with one 64-bit
@@ -343,32 +421,11 @@ static uint32_t tile_ascii_pack_scalar(const uint8_t *in, uint32_t nt,
 {
     uint32_t groups = nt >> 3;
     uint32_t rest = nt - groups * 8u;
-    uint32_t g;
-    uint32_t p = 0u;
+    uint32_t p;
 
-    for (g = 0; g < groups; g++) {
-        uint64_t w;
-        uint64_t v;
-
-        memcpy(&w, in + (size_t)g * 8u, sizeof w);
-        v = tile_ascii_compact8(w);
-        if (p + 8u <= groups * 7u) {
-            memcpy(out + p, &v, sizeof v); /* the byte past is rewritten */
-        } else {
-            memcpy(out + p, &v, 7u);
-        }
-        p += 7u;
-    }
+    p = tile_ascii_pack_groups_compact(in, 0u, groups, out, 0u, NULL);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_compact8(tile_ascii_gather(in + groups * 8u,
-                                                           rest));
-        uint32_t nb = tile_ascii_group_out(rest);
-        uint32_t k;
-
-        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
-        for (k = 0; k < nb; k++) {
-            out[p++] = (uint8_t)(v >> (8u * k));
-        }
+        p += tile_ascii_pack_tail(in + groups * 8u, rest, out + p, NULL);
     }
     return p;
 }
@@ -383,34 +440,11 @@ static uint32_t tile_ascii_pack_scalar_checked(const uint8_t *in, uint32_t nt,
 {
     uint32_t groups = nt >> 3;
     uint32_t rest = nt - groups * 8u;
-    uint32_t g;
-    uint32_t p = 0u;
+    uint32_t p;
 
-    for (g = 0; g < groups; g++) {
-        uint64_t w;
-        uint64_t v;
-
-        memcpy(&w, in + (size_t)g * 8u, sizeof w);
-        *hi |= w;
-        v = tile_ascii_compact8(w);
-        if (p + 8u <= groups * 7u) {
-            memcpy(out + p, &v, sizeof v); /* the byte past is rewritten */
-        } else {
-            memcpy(out + p, &v, 7u);
-        }
-        p += 7u;
-    }
+    p = tile_ascii_pack_groups_compact(in, 0u, groups, out, 0u, hi);
     if (rest != 0u) {
-        uint64_t w = tile_ascii_gather(in + groups * 8u, rest);
-        uint64_t v = tile_ascii_compact8(w);
-        uint32_t nb = tile_ascii_group_out(rest);
-        uint32_t k;
-
-        *hi |= w;
-        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
-        for (k = 0; k < nb; k++) {
-            out[p++] = (uint8_t)(v >> (8u * k));
-        }
+        p += tile_ascii_pack_tail(in + groups * 8u, rest, out + p, hi);
     }
     return p;
 }
@@ -467,29 +501,9 @@ static uint32_t tile_ascii_pack_sse2(const uint8_t *in, uint32_t nt,
         p += 14u;
         g += 2u;
     }
-    for (; g < groups; g++) {
-        uint64_t w;
-        uint64_t v;
-
-        memcpy(&w, in + (size_t)g * 8u, sizeof w);
-        v = tile_ascii_compact8(w);
-        if (p + 8u <= groups * 7u) {
-            memcpy(out + p, &v, sizeof v);
-        } else {
-            memcpy(out + p, &v, 7u);
-        }
-        p += 7u;
-    }
+    p = tile_ascii_pack_groups_compact(in, g, groups, out, p, NULL);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_compact8(tile_ascii_gather(in + groups * 8u,
-                                                           rest));
-        uint32_t nb = tile_ascii_group_out(rest);
-        uint32_t k;
-
-        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
-        for (k = 0; k < nb; k++) {
-            out[p++] = (uint8_t)(v >> (8u * k));
-        }
+        p += tile_ascii_pack_tail(in + groups * 8u, rest, out + p, NULL);
     }
     return p;
 }
@@ -546,29 +560,9 @@ static ZPSE_ASCII_AVX2 uint32_t tile_ascii_pack_avx2(const uint8_t *in,
         p += 28u;
         g += 4u;
     }
-    for (; g < groups; g++) {
-        uint64_t w;
-        uint64_t v;
-
-        memcpy(&w, in + (size_t)g * 8u, sizeof w);
-        v = tile_ascii_compact8(w);
-        if (p + 8u <= groups * 7u) {
-            memcpy(out + p, &v, sizeof v);
-        } else {
-            memcpy(out + p, &v, 7u);
-        }
-        p += 7u;
-    }
+    p = tile_ascii_pack_groups_compact(in, g, groups, out, p, NULL);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_compact8(tile_ascii_gather(in + groups * 8u,
-                                                           rest));
-        uint32_t nb = tile_ascii_group_out(rest);
-        uint32_t k;
-
-        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
-        for (k = 0; k < nb; k++) {
-            out[p++] = (uint8_t)(v >> (8u * k));
-        }
+        p += tile_ascii_pack_tail(in + groups * 8u, rest, out + p, NULL);
     }
     return p;
 }
@@ -582,36 +576,55 @@ static void tile_ascii_unpack_scalar(const uint8_t *in, uint32_t in_len,
 {
     uint32_t groups = nt >> 3;
     uint32_t rest = nt - groups * 8u;
-    uint32_t g;
-    uint32_t p = 0u;
+    uint32_t p;
 
-    for (g = 0; g < groups; g++) {
-        uint64_t v;
-        uint64_t w;
-
-        if (p + 8u <= in_len) {
-            memcpy(&v, in + p, sizeof v);
-            v &= UINT64_C(0x00FFFFFFFFFFFFFF);
-        } else {
-            v = tile_ascii_gather(in + p, 7u);
-        }
-        w = tile_ascii_spread8(v);
-        memcpy(out + (size_t)g * 8u, &w, sizeof w);
-        p += 7u;
-    }
+    p = tile_ascii_unpack_groups_spread(in, in_len, 0u, groups, out, 0u);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
-        uint64_t w = tile_ascii_spread8(v);
-        uint32_t k;
-
-        for (k = 0; k < rest; k++) {
-            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
-        }
+        tile_ascii_unpack_tail(in + p, rest, out + groups * 8u);
     }
 }
 #endif /* !ZPSE_ASCII_HAVE_SSE2 */
 
 #if ZPSE_ASCII_HAVE_BMI2
+
+static ZPSE_ASCII_BMI2 uint32_t tile_ascii_pack_groups_bmi2(
+    const uint8_t *in, uint32_t g, uint32_t groups, uint8_t *out,
+    uint32_t p, uint64_t *hi)
+{
+    for (; g < groups; g++) {
+        uint64_t w;
+        uint64_t v;
+
+        memcpy(&w, in + (size_t)g * 8u, sizeof w);
+        if (hi != NULL)
+            *hi |= w;
+        v = _pext_u64(w, UINT64_C(0x7F7F7F7F7F7F7F7F));
+        if (p + 8u <= groups * 7u) {
+            memcpy(out + p, &v, sizeof v); /* the byte past is rewritten */
+        } else {
+            memcpy(out + p, &v, 7u);
+        }
+        p += 7u;
+    }
+    return p;
+}
+
+static ZPSE_ASCII_BMI2 uint32_t tile_ascii_pack_tail_bmi2(
+    const uint8_t *in, uint32_t rest, uint8_t *out, uint64_t *hi)
+{
+    uint64_t w = tile_ascii_gather(in, rest);
+    uint64_t v = _pext_u64(w, UINT64_C(0x7F7F7F7F7F7F7F7F));
+    uint32_t nb = tile_ascii_group_out(rest);
+    uint32_t k;
+
+    if (hi != NULL)
+        *hi |= w;
+    v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
+    for (k = 0; k < nb; k++) {
+        out[k] = (uint8_t)(v >> (8u * k));
+    }
+    return nb;
+}
 
 static ZPSE_ASCII_BMI2 uint32_t tile_ascii_pack_bmi2_body(const uint8_t *in,
                                                           uint32_t nt,
@@ -652,29 +665,9 @@ static ZPSE_ASCII_BMI2 uint32_t tile_ascii_pack_bmi2_body(const uint8_t *in,
         p += 28u;
         g += 4u;
     }
-    for (; g < groups; g++) {
-        uint64_t w;
-        uint64_t v;
-
-        memcpy(&w, in + (size_t)g * 8u, sizeof w);
-        v = _pext_u64(w, UINT64_C(0x7F7F7F7F7F7F7F7F));
-        if (p + 8u <= groups * 7u) {
-            memcpy(out + p, &v, sizeof v);
-        } else {
-            memcpy(out + p, &v, 7u);
-        }
-        p += 7u;
-    }
+    p = tile_ascii_pack_groups_bmi2(in, g, groups, out, p, NULL);
     if (rest != 0u) {
-        uint64_t w = tile_ascii_gather(in + groups * 8u, rest);
-        uint64_t v = _pext_u64(w, UINT64_C(0x7F7F7F7F7F7F7F7F));
-        uint32_t nb = tile_ascii_group_out(rest);
-        uint32_t k;
-
-        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
-        for (k = 0; k < nb; k++) {
-            out[p++] = (uint8_t)(v >> (8u * k));
-        }
+        p += tile_ascii_pack_tail_bmi2(in + groups * 8u, rest, out + p, NULL);
     }
     return p;
 }
@@ -712,31 +705,9 @@ static ZPSE_ASCII_BMI2 uint32_t tile_ascii_pack_bmi2_body_checked(
         p += 28u;
         g += 4u;
     }
-    for (; g < groups; g++) {
-        uint64_t w;
-        uint64_t v;
-
-        memcpy(&w, in + (size_t)g * 8u, sizeof w);
-        *hi |= w;
-        v = _pext_u64(w, UINT64_C(0x7F7F7F7F7F7F7F7F));
-        if (p + 8u <= groups * 7u) {
-            memcpy(out + p, &v, sizeof v);
-        } else {
-            memcpy(out + p, &v, 7u);
-        }
-        p += 7u;
-    }
+    p = tile_ascii_pack_groups_bmi2(in, g, groups, out, p, hi);
     if (rest != 0u) {
-        uint64_t w = tile_ascii_gather(in + groups * 8u, rest);
-        uint64_t v = _pext_u64(w, UINT64_C(0x7F7F7F7F7F7F7F7F));
-        uint32_t nb = tile_ascii_group_out(rest);
-        uint32_t k;
-
-        *hi |= w;
-        v &= (UINT64_C(1) << (7u * rest)) - UINT64_C(1);
-        for (k = 0; k < nb; k++) {
-            out[p++] = (uint8_t)(v >> (8u * k));
-        }
+        p += tile_ascii_pack_tail_bmi2(in + groups * 8u, rest, out + p, hi);
     }
     return p;
 }
@@ -753,6 +724,41 @@ static ZPSE_ASCII_BMI2 uint64_t tile_ascii_load7(const uint8_t *p)
 
     memcpy(&v, p, sizeof v);
     return _pdep_u64(v, UINT64_C(0x7F7F7F7F7F7F7F7F));
+}
+
+static ZPSE_ASCII_BMI2 uint32_t tile_ascii_unpack_groups_bmi2(
+    const uint8_t *in, uint32_t in_len, uint32_t g, uint32_t groups,
+    uint8_t *out, uint32_t p)
+{
+    for (; g < groups; g++) {
+        uint64_t v;
+        uint64_t w;
+
+        if (p + 8u <= in_len) {
+            /* Unmasked for the same reason as tile_ascii_load7: pdep takes
+             * only the low 56 bits. */
+            memcpy(&v, in + p, sizeof v);
+        } else {
+            v = tile_ascii_gather(in + p, 7u);
+        }
+        w = _pdep_u64(v, UINT64_C(0x7F7F7F7F7F7F7F7F));
+        memcpy(out + (size_t)g * 8u, &w, sizeof w);
+        p += 7u;
+    }
+    return p;
+}
+
+static ZPSE_ASCII_BMI2 void tile_ascii_unpack_tail_bmi2(const uint8_t *in,
+                                                       uint32_t rest,
+                                                       uint8_t *out)
+{
+    uint64_t v = tile_ascii_gather(in, tile_ascii_group_out(rest));
+    uint64_t w = _pdep_u64(v, UINT64_C(0x7F7F7F7F7F7F7F7F));
+    uint32_t k;
+
+    for (k = 0; k < rest; k++) {
+        out[k] = (uint8_t)(w >> (8u * k));
+    }
 }
 
 static ZPSE_ASCII_BMI2 void tile_ascii_unpack_bmi2_body(const uint8_t *in,
@@ -795,29 +801,9 @@ static ZPSE_ASCII_BMI2 void tile_ascii_unpack_bmi2_body(const uint8_t *in,
         g += 4u;
         p += 28u;
     }
-    for (; g < groups; g++) {
-        uint64_t v;
-        uint64_t w;
-
-        if (p + 8u <= in_len) {
-            /* Unmasked for the same reason as tile_ascii_load7: pdep takes
-             * only the low 56 bits. */
-            memcpy(&v, in + p, sizeof v);
-        } else {
-            v = tile_ascii_gather(in + p, 7u);
-        }
-        w = _pdep_u64(v, UINT64_C(0x7F7F7F7F7F7F7F7F));
-        memcpy(out + (size_t)g * 8u, &w, sizeof w);
-        p += 7u;
-    }
+    p = tile_ascii_unpack_groups_bmi2(in, in_len, g, groups, out, p);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
-        uint64_t w = _pdep_u64(v, UINT64_C(0x7F7F7F7F7F7F7F7F));
-        uint32_t k;
-
-        for (k = 0; k < rest; k++) {
-            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
-        }
+        tile_ascii_unpack_tail_bmi2(in + p, rest, out + groups * 8u);
     }
 }
 
@@ -898,27 +884,9 @@ static ZPSE_ASCII_AVX2 void tile_ascii_unpack_avx2(const uint8_t *in,
         g += 4u;
         p += 28u;
     }
-    for (; g < groups; g++) {
-        uint64_t v;
-        uint64_t w;
-
-        if (p + 8u <= in_len) {
-            memcpy(&v, in + p, sizeof v);
-        } else {
-            v = tile_ascii_gather(in + p, 7u);
-        }
-        w = tile_ascii_spread8(v);
-        memcpy(out + (size_t)g * 8u, &w, sizeof w);
-        p += 7u;
-    }
+    p = tile_ascii_unpack_groups_spread(in, in_len, g, groups, out, p);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
-        uint64_t w = tile_ascii_spread8(v);
-        uint32_t k;
-
-        for (k = 0; k < rest; k++) {
-            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
-        }
+        tile_ascii_unpack_tail(in + p, rest, out + groups * 8u);
     }
 }
 
@@ -963,27 +931,9 @@ static ZPSE_ASCII_AVX2 void tile_ascii_unpack_avx2_nt(const uint8_t *in,
         p += 56u;
     }
     _mm_sfence();
-    for (; g < groups; g++) {
-        uint64_t v;
-        uint64_t w;
-
-        if (p + 8u <= in_len) {
-            memcpy(&v, in + p, sizeof v);
-        } else {
-            v = tile_ascii_gather(in + p, 7u);
-        }
-        w = tile_ascii_spread8(v);
-        memcpy(out + (size_t)g * 8u, &w, sizeof w);
-        p += 7u;
-    }
+    p = tile_ascii_unpack_groups_spread(in, in_len, g, groups, out, p);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
-        uint64_t w = tile_ascii_spread8(v);
-        uint32_t k;
-
-        for (k = 0; k < rest; k++) {
-            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
-        }
+        tile_ascii_unpack_tail(in + p, rest, out + groups * 8u);
     }
 }
 #undef ZPSE_ASCII_UNPACK8_AVX2
@@ -1037,27 +987,9 @@ static void tile_ascii_unpack_sse2(const uint8_t *in, uint32_t in_len,
         g += 2u;
         p += 14u;
     }
-    for (; g < groups; g++) {
-        uint64_t v;
-        uint64_t w;
-
-        if (p + 8u <= in_len) {
-            memcpy(&v, in + p, sizeof v);
-        } else {
-            v = tile_ascii_gather(in + p, 7u);
-        }
-        w = tile_ascii_spread8(v);
-        memcpy(out + (size_t)g * 8u, &w, sizeof w);
-        p += 7u;
-    }
+    p = tile_ascii_unpack_groups_spread(in, in_len, g, groups, out, p);
     if (rest != 0u) {
-        uint64_t v = tile_ascii_gather(in + p, tile_ascii_group_out(rest));
-        uint64_t w = tile_ascii_spread8(v);
-        uint32_t k;
-
-        for (k = 0; k < rest; k++) {
-            out[groups * 8u + k] = (uint8_t)(w >> (8u * k));
-        }
+        tile_ascii_unpack_tail(in + p, rest, out + groups * 8u);
     }
 }
 #undef ZPSE_ASCII_SPREAD8_128
