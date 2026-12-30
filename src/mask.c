@@ -1,4 +1,5 @@
 #include "zpse/mask.h"
+#include "zpse/bits.h"    /* zpse_ctz32 */
 #include "zpse/hot.h"    /* ZPSE_AVX2_ABI_OK */
 #include "zpse/status.h"
 #include "zpse/vector.h" /* ZPSE_CPU_CAPS_FAST(): process-wide CPUID cache */
@@ -79,22 +80,6 @@ static void zpse_mask_set_range(uint32_t words[8], uint32_t from,
     if (len != 0u) {
         words[wi] |= (uint32_t)((UINT64_C(1) << len) - 1u);
     }
-}
-
-/* Index of the lowest set bit. Caller guarantees w != 0. */
-static unsigned zpse_mask_ctz32(uint32_t w)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    return (unsigned)__builtin_ctz(w);
-#else
-    unsigned n = 0;
-
-    while ((w & 1u) == 0u) {
-        w >>= 1;
-        n++;
-    }
-    return n;
-#endif
 }
 
 static int zpse_mask_nt_ok(uint16_t nt)
@@ -919,7 +904,7 @@ int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
                 w &= (uint32_t)(((uint64_t)1u << (nt - base)) - 1u);
             }
             while (w != 0u) {
-                c[nc++] = (uint16_t)(base + (uint16_t)zpse_mask_ctz32(w));
+                c[nc++] = (uint16_t)(base + (uint16_t)zpse_ctz32(w));
                 w &= w - 1u;
             }
         }
@@ -1028,7 +1013,7 @@ int zpse_mask_encode(uint8_t mask_mode, const uint32_t words[8],
                  */
                 trans = (w ^ ((w << 1) | prev)) & keep;
                 while (trans != 0u) {
-                    unsigned b = zpse_mask_ctz32(trans);
+                    unsigned b = zpse_ctz32(trans);
 
                     if (nb >= 257)
                         return ZPSE_BAD_MASK;

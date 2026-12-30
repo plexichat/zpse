@@ -1490,24 +1490,6 @@ static ZPSE_TILE_RARE void tile_seen_trim(uint32_t seen[8], unsigned keep,
 #define ZPSE_TILE_HAVE_AVX2 0
 #endif
 
-/* Index of the lowest set bit. Caller guarantees w != 0. Plain integer
- * helper (no intrinsics), so every build has it: the exception walk in
- * zpse_tile_decode uses it with or without a vector unit. */
-static unsigned tile_ctz32(uint32_t w)
-{
-#if defined(__GNUC__) || defined(__clang__)
-    return (unsigned)__builtin_ctz(w);
-#else
-    unsigned n = 0;
-
-    while ((w & 1u) == 0u) {
-        w >>= 1;
-        n++;
-    }
-    return n;
-#endif
-}
-
 /* The dense classifier builds its 256-byte presence array on the stack.
  * A thread-local generation cache was removed to keep the library free of
  * runtime TLS state (and of the heap allocation some toolchains use for
@@ -2366,7 +2348,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 uint32_t w = words[wi];
 
                 while (w != 0u) {
-                    uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
+                    uint16_t pos = (uint16_t)(wi * 32u + zpse_ctz32(w));
 
                     TILE_TAKE_EXC_MASKED(c, tile_bytes[pos]);
                     w &= w - 1u;
@@ -2380,7 +2362,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 uint32_t w = words[wi];
 
                 while (w != 0u) {
-                    uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
+                    uint16_t pos = (uint16_t)(wi * 32u + zpse_ctz32(w));
 
                     /* tile_bytes, not stg: a full STRIDE tile is read in
                      * place (see `direct`), where stg holds nothing. The
@@ -2401,7 +2383,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 uint32_t w = words[wi];
 
                 while (w != 0u) {
-                    uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
+                    uint16_t pos = (uint16_t)(wi * 32u + zpse_ctz32(w));
 
                     TILE_TAKE_EXC_MASKED(stg[8u + (uint32_t)pos],
                                          stg[16u + (uint32_t)pos]);
@@ -2416,7 +2398,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 uint32_t w = words[wi];
 
                 while (w != 0u) {
-                    uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
+                    uint16_t pos = (uint16_t)(wi * 32u + zpse_ctz32(w));
                     uint8_t h8 = stg[8u + (uint32_t)pos];
                     uint8_t h16 = stg[pos];
 
@@ -2435,7 +2417,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
                 uint32_t w = words[wi];
 
                 while (w != 0u) {
-                    uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
+                    uint16_t pos = (uint16_t)(wi * 32u + zpse_ctz32(w));
                     uint8_t h8 = stg[8u + (uint32_t)pos];
                     uint8_t h16 = stg[pos];
 
@@ -2899,7 +2881,7 @@ int zpse_tile_fill_at_pred_reset(uint8_t predictor_id, const uint8_t *actual,
             uint32_t w = cl->words[wi];
 
             while (w != 0u) {
-                uint16_t pos = (uint16_t)(wi * 32u + tile_ctz32(w));
+                uint16_t pos = (uint16_t)(wi * 32u + zpse_ctz32(w));
                 uint8_t xhat;
 
                 if (fam == TILE_FAM_STRIDE) {
@@ -5266,7 +5248,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
 
                     while (w != 0u) {
                         uint16_t pos = (uint16_t)(wi * 32u +
-                                                 (uint32_t)tile_ctz32(w));
+                                                 (uint32_t)zpse_ctz32(w));
                         out[pos] = zpse_exclusion_inverse(res_ptr[jj++], 0u);
                         w &= w - 1u;
                     }
@@ -5388,7 +5370,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
 
             while (w != 0u) {
                 uint16_t pos =
-                    (uint16_t)((uint32_t)wi * 32u + (uint32_t)tile_ctz32(w));
+                    (uint16_t)((uint32_t)wi * 32u + (uint32_t)zpse_ctz32(w));
                 uint8_t e;
 
                 if (res_mode == (uint8_t)ZPSE_R_RAW_ACTUAL) {
