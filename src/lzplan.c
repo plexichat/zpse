@@ -395,7 +395,8 @@ int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
  * The margin is the format's size-only one: the nine-level table is the sole
  * authority for a block over a page, and the page path is FLAT. */
 int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
-                              int have_best, uint32_t best_total)
+                       int have_best, uint32_t best_total,
+                       uint32_t known_cmds)
 {
     uint32_t lz_cmds;
     uint32_t raw_len;
@@ -416,11 +417,16 @@ int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
         return 0;
     }
     /* [block header][u32 n][u32 cmds][raw LZ4 block]. try_lz always writes
-     * the full 32-byte envelope. The count walk is the sole consumer of the
-     * stream and happens only after the cheap size margin above passes. */
+     * the full 32-byte envelope. The text parser already wrote its exact
+     * sequence count into the payload word, so that word is used directly
+     * when known_cmds is nonzero; a stream from LZ4_compress_default (above
+     * 64 KiB) carries a placeholder and is walked as before. */
     raw_len = lz_total - (uint32_t)ZPSE_BLOCK_HEADER_SIZE - 8u;
-    lz_cmds = zpse_lz_cmd_count(
-        stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 8u, raw_len);
+    lz_cmds = known_cmds != 0u
+                  ? known_cmds
+                  : zpse_lz_cmd_count(
+                        stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 8u,
+                        raw_len);
     /* Commit the real count word before the caller copies the stream out.
      * The encoder leaves a nonzero placeholder so discarded streams need no
      * walk; a winning stream must carry the same bytes as before. */
@@ -436,19 +442,19 @@ int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
  * and a later Huffman wrap codes every payload byte, so a wrong count would
  * change the output bytes. Called only after the caller's size gate has
  * accepted the stream. */
-void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total)
+void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total,
+                                uint32_t known_cmds)
 {
     uint32_t raw_len = total - (uint32_t)ZPSE_BLOCK_HEADER_SIZE - 8u;
 
     zpse_store_u32le(
         stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 4u,
-        zpse_lz_cmd_count(stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 8u,
-                          raw_len));
+        known_cmds != 0u
+            ? known_cmds
+            : zpse_lz_cmd_count(
+                  stream + (uint32_t)ZPSE_BLOCK_HEADER_SIZE + 8u, raw_len));
 }
 
-/* The final LZ4 block: the canonical ZPSE_B_LZ form, with the same header,
- * 'is_last' and CRC handling as zpse_block_try_lz. It is the second LZ
- * decision point -- priced after the LZ+tile stage -- not a second codec. */
 #include "text_lz.h"
 
 /* The one LZ4-block producer for the ladder. A block of up to 64 KiB is parsed
@@ -459,68 +465,51 @@ void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total)
  * LZ4 -- so no decoder or format change is involved, and the level is the only
  * thing that picks the parse. */
 static uint32_t zpse_block_lz_encode(ZpseEncoder *e, const uint8_t *in,
-                                     uint32_t n, uint8_t *dst, uint32_t cap)
+                                     uint32_t n, uint8_t *dst, uint32_t cap,
+                                     uint32_t *known_cmds)
 {
+    *known_cmds = 0u;
     if (n <= 65536u && n >= 16u && e->tstage != 0 && dst != e->tstage) {
-        return text_lz_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
-                              cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE,
-                              e->tstage,
-                              zpse_enc_speed(e->enc_flags &
-                                             (uint32_t)ZPSE_ENC_SPEED_MASK));
+        uint32_t r = text_lz_encode(
+            in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
+            cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE, e->tstage,
+            zpse_enc_speed(e->enc_flags & (uint32_t)ZPSE_ENC_SPEED_MASK));
+
+        if (r != 0u) {
+            /* tl_parse wrote its exact sequence count in the payload word. */
+            *known_cmds = zpse_load_u32le(
+                dst + ZPSE_BLOCK_HEADER_SIZE + 4u);
+        }
+        return r;
     }
     return zpse_lz4_encode(in, n, dst + ZPSE_BLOCK_HEADER_SIZE,
                            cap - (uint32_t)ZPSE_BLOCK_HEADER_SIZE);
 }
 
-int zpse_block_try_lz2(ZpseEncoder *e, const uint8_t *in, uint32_t n,
-                       uint32_t in_crc, int is_last, uint32_t seq,
-                       uint8_t *dst, uint32_t cap, uint32_t *total_out)
-{
-    ZpseBlockHeader h;
-    uint8_t flags;
-    uint32_t payload;
-    uint32_t total;
-
-    if (e->lz == 0 || dst == 0 || total_out == 0) {
-        return ZPSE_BAD_ARG;
-    }
-    if (cap <= (uint32_t)ZPSE_BLOCK_HEADER_SIZE + ZPSE_LZ_MIN_PAYLOAD) {
-        return ZPSE_OUTPUT_OVERFLOW;
-    }
-    payload = zpse_block_lz_encode(e, in, n, dst, cap);
-    if (payload == 0u) {
-        return ZPSE_OUTPUT_OVERFLOW;
-    }
-    total = (uint32_t)ZPSE_BLOCK_HEADER_SIZE + payload;
-    flags = (uint8_t)(ZPSE_B_LZ | ZPSE_B_RESET |
-                      (((e->enc_flags & ZPSE_ENC_CHECKSUM) != 0u)
-                           ? ZPSE_B_CRC : 0u));
-    if (is_last) {
-        flags |= ZPSE_B_LAST;
-    }
-    zpse_block_fill_header(&h, flags, n, total, 0u, 1u, 0u, seq, in_crc);
-    zpse_block_header_serialize(dst, &h);
-    *total_out = total;
-    return ZPSE_OK;
-}
-
-/* The match-finder candidate: the one canonical LZ4 form. */
+/* The canonical LZ4 form writer: one code path for the LZ_FAST mode, the
+ * gated early pass and the final LZ decision point. */
 int zpse_block_try_lz(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                       uint32_t in_crc, int is_last, uint32_t seq,
-                      uint8_t *dst, uint32_t cap, uint32_t *total_out)
+                      uint8_t *dst, uint32_t cap, uint32_t *total_out,
+                      uint32_t *cmds_out)
 {
     ZpseBlockHeader h;
     uint8_t flags;
     uint32_t payload;
     uint32_t total;
+    uint32_t known_cmds = 0u;
 
+    if (cmds_out != 0) {
+        *cmds_out = 0u;
+    }
     if (e->lz == 0 || dst == 0 || total_out == 0) {
         return ZPSE_BAD_ARG;
     }
     if (cap <= (uint32_t)ZPSE_BLOCK_HEADER_SIZE + ZPSE_LZ_MIN_PAYLOAD) {
         return ZPSE_OUTPUT_OVERFLOW;
     }
-    payload = zpse_block_lz_encode(e, in, n, dst, cap);
+    payload = zpse_block_lz_encode(e, in, n, dst, cap,
+                                   cmds_out != 0 ? cmds_out : &known_cmds);
     if (payload == 0u) {
         return ZPSE_OUTPUT_OVERFLOW;
     }

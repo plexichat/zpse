@@ -3068,6 +3068,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     uint32_t in_crc;
     int ncand = 0;
     uint32_t best_total = 0;
+    uint32_t ascii_price = 0u;
     uint32_t best_idx = 0;
     uint32_t flat_min = 0u;
     int have_best = 0;
@@ -3097,14 +3098,15 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                              ? zpse_crc32c(in, n)
                              : 0u;
         uint32_t f_total = 0u;
-        int lrc = zpse_block_try_lz2(e, in, n, f_crc, is_last, seq, out,
-                                     out_cap, &f_total);
+        uint32_t f_cmds = 0u;
+        int lrc = zpse_block_try_lz(e, in, n, f_crc, is_last, seq, out,
+                                    out_cap, &f_total, &f_cmds);
 
         if (lrc == ZPSE_OK &&
             f_total < (uint32_t)ZPSE_BLOCK_HEADER_SIZE + n) {
             /* The stream ships; fill its count word before the page shrink
              * (and any later wrap) reads the payload. */
-            zpse_block_lz_finish_count(out, f_total);
+            zpse_block_lz_finish_count(out, f_total, f_cmds);
             f_total = zpse_block_shrink_page(out, n, f_total);
             return (int)f_total;
         }
@@ -3340,16 +3342,21 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     if (n >= (uint32_t)ZPSE_ASCII_MIN_BLOCK &&
         !zpse_block_head_one_value(
             in, (n < (uint32_t)ZPSE_ASCII_SAMPLE) ? n
-                                                  : (uint32_t)ZPSE_ASCII_SAMPLE) &&
-        zpse_ascii_scan(in, n) && zpse_block_ascii_gate(e, in, n)) {
-        e->ascii_gate = 1u;
+                                                  : (uint32_t)ZPSE_ASCII_SAMPLE)) {
+        /* The full ASCII scan doubles as the TEXT price: a non-zero result
+         * is n - (n>>3), which is exactly the payload length the TEXT writer
+         * needs later. One scan serves the gate and the price. */
+        ascii_price = zpse_text_price(in, n);
+        if (ascii_price != 0u && zpse_block_ascii_gate(e, in, n)) {
+            e->ascii_gate = 1u;
 #if defined(ZPSE_BLOCK_STATS)
-        zpse_block_gated++;
+            zpse_block_gated++;
 #endif
-        /* Identity only: one trial, which now packs instead of searching,
-         * and no pricing pass or second opinion to pay for first. */
-        ncand = 1;
-        sample_flat = 0;
+            /* Identity only: one trial, which now packs instead of searching,
+             * and no pricing pass or second opinion to pay for first. */
+            ncand = 1;
+            sample_flat = 0;
+        }
     }
 #if defined(ZPSE_BLOCK_STATS)
         zpse_block_gate_cycles += blk_rdtsc() - t_gate0;
@@ -3368,12 +3375,10 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     int text_won = 0;
 
     if (text_eligible) {
-        uint32_t tp = zpse_text_price(in, n);
-
-        if (tp == 0u || 16u + tp > 65535u) {
+        if (ascii_price == 0u || 16u + ascii_price > 65535u) {
             text_eligible = 0;
         } else {
-            text_total = 16u + tp;
+            text_total = 16u + ascii_price;
         }
     }
 
@@ -4236,6 +4241,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
         if (e->lz != 0 && atotal > lz_floor &&
             zpse_block_lz_level(lz_speed)) {
             uint32_t lz_total = 0u;
+            uint32_t lz_cmds = 0u;
             uint32_t lz_cap = blk_budget(n, ZPSE_E_SZ_CAND);
             uint32_t win = atotal / (uint32_t)ZPSE_LZ_MIN_WIN_DIV + 1u;
             int lz_screen_win;
@@ -4292,14 +4298,16 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                     /* The finder writes e->best and a gated block never
                      * runs the sweep, so e->cand is free for its table. */
                     rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq,
-                                           e->best, lz_cap, &lz_total);
+                                           e->best, lz_cap, &lz_total,
+                                           &lz_cmds);
 #if defined(ZPSE_BLOCK_STATS)
                     zpse_block_lz_passes++;
                     zpse_block_lz_pass_cycles += blk_rdtsc() - t_cyc;
 #endif
                 }
                 if (rc == ZPSE_OK &&
-                    zpse_block_lz_wins(n, e->best, lz_total, 1, atotal)) {
+                    zpse_block_lz_wins(n, e->best, lz_total, 1, atotal,
+                                       lz_cmds)) {
                     /* ---- The gate's total is arithmetic, so the trial is
                      * not needed to settle it ---------------------------
                      *
@@ -4457,6 +4465,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                              meta_lens[0] > 0 ? meta_bufs[0] : in,
                              meta_lens[0], 0, 0u, lz_cache)) {
         uint32_t lz_total = 0u;
+        uint32_t lz_cmds = 0u;
         int lrc;
 
 #if defined(ZPSE_BLOCK_STATS)
@@ -4464,13 +4473,15 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             uint64_t t_cyc = blk_rdtsc();
 
             lrc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                    blk_budget(n, ZPSE_E_SZ_CAND), &lz_total);
+                                    blk_budget(n, ZPSE_E_SZ_CAND), &lz_total,
+                                    &lz_cmds);
             zpse_block_lz_passes++;
             zpse_block_lz_pass_cycles += blk_rdtsc() - t_cyc;
         }
 #else
         lrc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                blk_budget(n, ZPSE_E_SZ_CAND), &lz_total);
+                                blk_budget(n, ZPSE_E_SZ_CAND), &lz_total,
+                                &lz_cmds);
 #endif
 
         /* ...and only when the block is not one the tiles own outright.
@@ -4484,7 +4495,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
          * above it -- and it keeps the size suite's contract exact. */
         if (lrc == ZPSE_OK && lz_total < blk_budget(n, ZPSE_E_SZ_CAND) &&
             lz_total <= out_cap && lz_total >= n / 64u &&
-            zpse_block_lz_wins(n, e->cand, lz_total, 0, 0u)) {
+            zpse_block_lz_wins(n, e->cand, lz_total, 0, 0u, lz_cmds)) {
             memcpy(out, e->cand, lz_total);
             lz_total = zpse_block_shrink_page(out, n, lz_total);
 #if defined(ZPSE_BLOCK_STATS)
@@ -4750,6 +4761,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                                  meta_lens[0],
                                  have_best, best_total, lz_cache)) {
             uint32_t lz_total = 0u;
+            uint32_t lz_cmds = 0u;
 
             /* Cap the pass at the size it could still win at. `lz_wins`
              * keeps the form only when its total is smaller than the
@@ -4773,7 +4785,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
                 }
             }
             rc = zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
-                                   lz_cap, &lz_total);
+                                   lz_cap, &lz_total, &lz_cmds);
             /* Smaller is not enough: an LZ4 stream and a tile stream decode
              * at speeds that have nothing to do with their ratio, so the win
              * also has to be big enough to pay for the decode it gives up and
@@ -4782,7 +4794,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
              * measurements they came from. */
             if (rc == ZPSE_OK &&
                 zpse_block_lz_wins(n, e->cand, lz_total, have_best,
-                                   best_total)) {
+                                   best_total, lz_cmds)) {
                 if (direct_out) {
                     /* In direct_out mode, `out` is the caller's buffer with
                      * capacity `tcap` (= out_cap). `lz_total` can be up to
@@ -4943,9 +4955,10 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
             goto lz_final_done;
         }
         uint32_t t2 = 0u;
+        uint32_t t2_cmds = 0u;
 
-        if (zpse_block_try_lz2(e, in, n, in_crc, is_last, seq, e->cand,
-                               blk_budget(n, ZPSE_E_SZ_CAND), &t2) ==
+        if (zpse_block_try_lz(e, in, n, in_crc, is_last, seq, e->cand,
+                              blk_budget(n, ZPSE_E_SZ_CAND), &t2, &t2_cmds) ==
                 ZPSE_OK &&
             t2 < best_total &&
             (!direct_out || t2 <= out_cap)) {
@@ -4953,7 +4966,7 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
              * word now, after the strict size gate and before the copy. The
              * Huffman wrap below codes the payload, so it must see the same
              * bytes as the old eager count wrote. */
-            zpse_block_lz_finish_count(e->cand, t2);
+            zpse_block_lz_finish_count(e->cand, t2, t2_cmds);
             if (direct_out) {
                 memcpy(out, e->cand, t2);
             } else {
