@@ -174,45 +174,18 @@ static int zpse_block_lz_sample_can_win(uint32_t lz_s, uint32_t sn,
            (uint64_t)need * (uint64_t)ZPSE_LZ_SCREEN_SLACK_NUM;
 }
 
-/* Should the full match-finder pass be paid for? `tid`, `sc` and the
- * metadata describe the shape the sweep wants for this block, which is what
- * the sample's tile price is measured with; the sample itself is the head of
- * the block. Returns 1 (go ahead) when the sample cannot be coded or priced
- * -- the screen is an optimisation on the sweep, never a new way to drop a
- * candidate the sweep could not judge.
- *
- * `have_best` / `best_total` are the sweep's own verdict on the whole block,
- * and they are asked of the sample once its tile price has agreed with it:
- * the pass is what the sample is estimating, so the comparison it makes when
- * the stream is finished (zpse_block_lz_wins, against the same total) can be
- * made here from the sample. It is what stops the pass where LZ cannot win for a
- * reason the head cannot show -- a block whose tile win comes from a shape
- * the sample's 64-byte planes cannot express. uuid_mix is that block:
- * sixteen 6-byte-prefix records code as one command per record under LZ
- * (0.875 of a byte per byte) and 0.63 under the width-16 transpose, and the
- * pass aborted at its own size cap after spending 68% of the block's encode
- * time. The tile price of the same shape on the same 1 KiB sample is far
- * worse than its 64 KiB price, so the old test accepted it; the sweep's own
- * total cannot make that mistake.
- *
- * The estimate is taken from two samples, the head and the middle, and only
- * a block both of them convict is refused. One sample is not enough: a
- * block's head can be a burst of noise in front of 64 KiB of zeros
- * (zeros_burst), and that head prices LZ at several times what the block's
- * pass reaches. The second sample is paid only by a block the first has
- * already convicted, which is the block that was about to pay a full pass. */
-int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
-                         uint8_t tid, uint8_t sc, const uint8_t *mb,
-                         uint16_t meta_len, int have_best,
-                         uint32_t best_total, uint32_t cache[2])
+/* Shared body of the first and final LZ screens. `num` is the screen's
+ * numerator (the final screen raises it on pages); `cache` is the optional
+ * {lz_s, tile_s} cache the first screen shares with the sweep. */
+static int zpse_block_lz_screen_common(ZpseEncoder *e, const uint8_t *in,
+                                       uint32_t n, uint8_t tid, uint8_t sc,
+                                       const uint8_t *mb, uint16_t meta_len,
+                                       int have_best, uint32_t best_total,
+                                       uint32_t num, uint32_t cache[2])
 {
     uint32_t sn = n < (uint32_t)ZPSE_LZ_SCREEN_BYTES
                       ? n
                       : (uint32_t)ZPSE_LZ_SCREEN_BYTES;
-    /* LZ4 writes one stream per block at every level, so the screen must not
-     * vary with the level either: a deeper level that accepts a block the
-     * balanced one refused would write a larger block and invert the ladder. */
-    uint32_t num = (uint32_t)ZPSE_LZ4_SCREEN_NUM;
     uint32_t lz_s;
     uint32_t tile_s;
 
@@ -232,7 +205,8 @@ int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
      * part that depends on the real best_total. Sentinel {0, UINT32_MAX} means
      * no earlier screen computed it. */
     int use_cache = (cache != 0 && cache[0] != 0u && cache[1] != UINT32_MAX);
-    if (sn < ZPSE_LZ_MIN_MATCH + 1u) {
+
+    if (sn < ZPSE_LZ_MIN_MATCH + 1u || e->cand == 0) {
         return 1;
     }
     /* The screen samples with the same LZ4 encoder the writer stage uses, so
@@ -311,6 +285,46 @@ int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
     return 1;
 }
 
+/* Should the full match-finder pass be paid for? `tid`, `sc` and the
+ * metadata describe the shape the sweep wants for this block, which is what
+ * the sample's tile price is measured with; the sample itself is the head of
+ * the block. Returns 1 (go ahead) when the sample cannot be coded or priced
+ * -- the screen is an optimisation on the sweep, never a new way to drop a
+ * candidate the sweep could not judge.
+ *
+ * `have_best` / `best_total` are the sweep's own verdict on the whole block,
+ * and they are asked of the sample once its tile price has agreed with it:
+ * the pass is what the sample is estimating, so the comparison it makes when
+ * the stream is finished (zpse_block_lz_wins, against the same total) can be
+ * made here from the sample. It is what stops the pass where LZ cannot win for a
+ * reason the head cannot show -- a block whose tile win comes from a shape
+ * the sample's 64-byte planes cannot express. uuid_mix is that block:
+ * sixteen 6-byte-prefix records code as one command per record under LZ
+ * (0.875 of a byte per byte) and 0.63 under the width-16 transpose, and the
+ * pass aborted at its own size cap after spending 68% of the block's encode
+ * time. The tile price of the same shape on the same 1 KiB sample is far
+ * worse than its 64 KiB price, so the old test accepted it; the sweep's own
+ * total cannot make that mistake.
+ *
+ * The estimate is taken from two samples, the head and the middle, and only
+ * a block both of them convict is refused. One sample is not enough: a
+ * block's head can be a burst of noise in front of 64 KiB of zeros
+ * (zeros_burst), and that head prices LZ at several times what the block's
+ * pass reaches. The second sample is paid only by a block the first has
+ * already convicted, which is the block that was about to pay a full pass. */
+int zpse_block_lz_screen(ZpseEncoder *e, const uint8_t *in, uint32_t n,
+                         uint8_t tid, uint8_t sc, const uint8_t *mb,
+                         uint16_t meta_len, int have_best,
+                         uint32_t best_total, uint32_t cache[2])
+{
+    /* LZ4 writes one stream per block at every level, so the screen must not
+     * vary with the level either: a deeper level that accepts a block the
+     * balanced one refused would write a larger block and invert the ladder. */
+    return zpse_block_lz_screen_common(
+        e, in, n, tid, sc, mb, meta_len, have_best, best_total,
+        (uint32_t)ZPSE_LZ4_SCREEN_NUM, cache);
+}
+
 /* The final LZ stage's own screen: the same question zpse_block_lz_screen
  * asks, asked again with the same LZ4 encoder that writes the stream. Both
  * screens now price the one canonical LZ4 payload, so the second question is
@@ -327,61 +341,19 @@ int zpse_block_lz_final_screen(ZpseEncoder *e, const uint8_t *in,
                                const uint8_t *mb, uint16_t meta_len,
                                int have_best, uint32_t best_total)
 {
-    uint32_t sn = n < (uint32_t)ZPSE_LZ_SCREEN_BYTES
-                      ? n
-                      : (uint32_t)ZPSE_LZ_SCREEN_BYTES;
     /* LZ4 writes one stream per block at every level, so the screen must not
      * vary with the level either: a deeper level that accepts a block the
      * balanced one refused would write a larger block and invert the ladder. */
     uint32_t num = (uint32_t)ZPSE_LZ4_SCREEN_NUM;
-    uint32_t lz_s;
-    uint32_t tile_s;
 
-#if ZPSE_LZ_SCREEN_PAGE_BYTES
-    if (n <= (uint32_t)ZPSE_BLOCK_SHORT_MAX) {
-        uint32_t pb = (uint32_t)ZPSE_LZ_SCREEN_PAGE_BYTES;
-
-        sn = n < pb ? n : pb;
-    }
-#endif
-    if (sn < ZPSE_LZ_MIN_MATCH + 1u || e->cand == 0) {
-        return 1;
-    }
     /* A short block's sample is a larger fraction of the block, and the pass
      * it guards is the expensive one (see ZPSE_LZ_FINAL_SHORT_N). */
     if (n < (uint32_t)ZPSE_LZ_FINAL_SHORT_N) {
         num = num * (uint32_t)ZPSE_LZ_FINAL_SHORT_MARGIN_NUM /
               (uint32_t)ZPSE_LZ_FINAL_SHORT_MARGIN_DEN;
     }
-    lz_s = zpse_lz4_encode_sample(in, sn, e->cand, blk_budget(n, ZPSE_E_SZ_CAND));
-    if (lz_s == 0u) {
-        return 1;
-    }
-    {
-        int prefix_ok = 1;
-
-        tile_s = zpse_block_proxy_exact(e, in, sn, n, tid, sc, mb, meta_len,
-                                        ZPSE_DECIDE_TILES, UINT32_MAX, 1,
-                                        &prefix_ok);
-    }
-    if (tile_s == UINT32_MAX) {
-        return 1;
-    }
-    if ((uint64_t)tile_s * (uint64_t)ZPSE_LZ_SCREEN_DEN <
-        (uint64_t)lz_s * (uint64_t)num) {
-        return 0;
-    }
-    if (ZPSE_LZ4_SCREEN_SAMPLES > 1u && have_best) {
-        uint32_t off = (n - sn) / 2u;
-        uint32_t lz_m = zpse_lz4_encode_sample(in + off, sn, e->cand,
-                                               blk_budget(n, ZPSE_E_SZ_CAND));
-
-        if (lz_m != 0u &&
-            !zpse_block_lz_sample_can_win(lz_m, sn, n, best_total)) {
-            return 0;
-        }
-    }
-    return 1;
+    return zpse_block_lz_screen_common(
+        e, in, n, tid, sc, mb, meta_len, have_best, best_total, num, 0);
 }
 
 /* Is this LZ stream worth taking? Smaller than the tile winner (or the
