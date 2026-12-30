@@ -75,25 +75,6 @@ uint32_t zpse_stats_palette_emits;
 uint32_t zpse_stats_literal_emits;
 #endif
 
-/* STRIDE period of a predictor (ids 5..8). Mirrors tile_stride_of in
- * src/tile.c, spelled out here so a change to the enum ordering cannot
- * silently change what a batched run fills or a witness/replay pass predicts. */
-static uint32_t seg_stride_of(uint8_t predictor_id)
-{
-    switch (predictor_id) {
-    case ZPSE_P_STRIDE_1:
-        return 1u;
-    case ZPSE_P_STRIDE_2:
-        return 2u;
-    case ZPSE_P_STRIDE_3:
-        return 3u;
-    case ZPSE_P_STRIDE_4:
-        return 4u;
-    default:
-        return 8u; /* ZPSE_P_STRIDE_8 */
-    }
-}
-
 /* One unaligned 64-bit load. A tile record's 8-byte header is compared as
  * a single word below; loading it through memcpy is how the rest of the
  * codebase reads unaligned words (crc32c.c, residual.c), and it compiles
@@ -630,7 +611,7 @@ static int seg_decode_body(ZpseDecoder *d, ZpseLaneState *lanes,
                  * scan below stops at the first one that is not -- and
                  * every one of them was already bounded against
                  * decoded_cap and seg_size by that same scan. */
-                uint32_t s = seg_stride_of(rec[1]);
+                uint32_t s = zpse_predictor_stride(rec[1]);
                 uint32_t run_len = run * 256u;
                 uint8_t *base = decoded_out + produced;
                 uint32_t seed = (run_len < s) ? run_len : s;
@@ -1759,7 +1740,7 @@ static int seg_pred_miss_within(const uint8_t *a, uint16_t nt, uint8_t pred,
         case (uint8_t)ZPSE_P_STRIDE_3:
         case (uint8_t)ZPSE_P_STRIDE_4:
         case (uint8_t)ZPSE_P_STRIDE_8: {
-            uint32_t s = seg_stride_of(pred);
+            uint32_t s = zpse_predictor_stride(pred);
 
             xhat = (d < s) ? literal : plane[d - s];
             break;
@@ -1813,7 +1794,7 @@ static ZPSE_PS_AVX2 int seg_shift_all_hit_avx2(const uint8_t *a, uint16_t nt,
     uint32_t s = (pred == (uint8_t)ZPSE_P_LANE_DELTA ||
                   pred == (uint8_t)ZPSE_P_LANE_AVERAGE)
                      ? 0u
-                     : seg_stride_of(pred);
+                     : zpse_predictor_stride(pred);
     uint32_t p = 0u;
     const uint8_t *pb;
 

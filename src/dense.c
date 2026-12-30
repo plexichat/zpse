@@ -170,23 +170,6 @@ static void dense_exclusion_map(uint8_t *out, uint32_t n, uint8_t fill)
     }
 }
 
-/* Period of a STRIDE predictor (mirrors tile_stride_of in tile.c). */
-static uint32_t dense_stride(uint8_t predictor_id)
-{
-    switch (predictor_id) {
-    case ZPSE_P_STRIDE_1:
-        return 1u;
-    case ZPSE_P_STRIDE_2:
-        return 2u;
-    case ZPSE_P_STRIDE_3:
-        return 3u;
-    case ZPSE_P_STRIDE_4:
-        return 4u;
-    default:
-        return 8u; /* ZPSE_P_STRIDE_8 */
-    }
-}
-
 static unsigned dense_ctz(unsigned w)
 {
 #if defined(__GNUC__) || defined(__clang__)
@@ -952,7 +935,7 @@ ZPSE_HOT static int dense_record(uint32_t nt, const uint8_t *payload,
             done = dense_recon_lane_avx2(out, nt, pred, mask_mode, mask, k,
                                          scratch, res_mode, last, second);
         } else {
-            done = dense_recon_stride_avx2(out, nt, dense_stride(pred), literal,
+            done = dense_recon_stride_avx2(out, nt, zpse_predictor_stride(pred), literal,
                                            mask_mode, mask, k, scratch,
                                            res_mode);
         }
@@ -1023,7 +1006,7 @@ ZPSE_HOT static int dense_record(uint32_t nt, const uint8_t *payload,
             last[lane] = x;
         }
     } else {
-        uint32_t s = dense_stride(pred);
+        uint32_t s = zpse_predictor_stride(pred);
         uint32_t head = (s < (uint32_t)nt) ? s : (uint32_t)nt;
 
         /* Positions below the stride read the entry literal rather than the

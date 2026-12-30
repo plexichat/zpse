@@ -1109,22 +1109,6 @@ int zpse_tile_pack_ascii(const uint8_t *actual, uint16_t nt,
     return (int)need;
 }
 
-static uint32_t tile_stride_of(uint8_t predictor_id)
-{
-    switch (predictor_id) {
-    case ZPSE_P_STRIDE_1:
-        return 1u;
-    case ZPSE_P_STRIDE_2:
-        return 2u;
-    case ZPSE_P_STRIDE_3:
-        return 3u;
-    case ZPSE_P_STRIDE_4:
-        return 4u;
-    default:
-        return 8u;
-    }
-}
-
 /* Epilogue for the stateless families (CONST, CONSTC, STRIDE): apply the
  * history update for every lane in one O(8) pass. `src` holds
  * the Nt actual bytes (encoder input plane or decoder output plane);
@@ -2215,7 +2199,7 @@ static ZPSE_TILE_AVX2P void tile_classify_avx2(ZpseLaneState *lanes,
     const uint8_t *tile_bytes;
 
     if (fam == TILE_FAM_STRIDE) {
-        s = tile_stride_of(predictor_id);
+        s = zpse_predictor_stride(predictor_id);
     }
 
     if (direct) {
@@ -2572,7 +2556,7 @@ static int tile_classify(ZpseLaneState *lanes, const uint8_t *actual,
         break;
 
     case TILE_FAM_STRIDE: {
-        uint32_t s = tile_stride_of(predictor_id);
+        uint32_t s = zpse_predictor_stride(predictor_id);
 #if defined(__SSE2__)
         if ((ZPSE_CPU_CAPS_FAST() & (uint32_t)ZPSE_CPU_SSE2) != 0u && nt >= 16u) {
             /* The positions that precede the plane have no byte behind
@@ -2851,7 +2835,7 @@ int zpse_tile_fill_at_pred_reset(uint8_t predictor_id, const uint8_t *actual,
     if (fam == TILE_FAM_STRIDE) {
         if (seg_base == 0)
             return ZPSE_BAD_ARG;
-        s = tile_stride_of(predictor_id);
+        s = zpse_predictor_stride(predictor_id);
     }
     /* A CONST_ZERO tile predicts 0 at every exception. The dense at_pred
      * array holds exactly cl->k such predictions in ascending position
@@ -5160,7 +5144,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
                 uint8_t ent_second[8];
 
                 if (f == TILE_FAM_STRIDE) {
-                    uint32_t s = tile_stride_of(th.predictor_id);
+                    uint32_t s = zpse_predictor_stride(th.predictor_id);
                     uint32_t filled = ((uint32_t)nt < s) ? (uint32_t)nt : s;
 
                     for (p = 0; p < (uint16_t)filled; p++) {
@@ -5308,7 +5292,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
             uint8_t ent_last[8];
             uint8_t ent_second[8];
             if (fam == TILE_FAM_STRIDE) {
-                uint32_t s = tile_stride_of(th.predictor_id);
+                uint32_t s = zpse_predictor_stride(th.predictor_id);
                 uint32_t filled = ((uint32_t)nt < s) ? (uint32_t)nt : s;
                 /* out IS seg_base + seg_pos (the segment decoder writes
                  * every tile in place), so every prediction past the
@@ -5439,7 +5423,7 @@ ZPSE_ALWAYS_INLINE int tile_decode_core(
         if (fam == TILE_FAM_CONST) {
             ZPSE_CONST_STRIDE_LOOP(0u);
         } else {
-            uint32_t s = tile_stride_of(th.predictor_id);
+            uint32_t s = zpse_predictor_stride(th.predictor_id);
 #if ZPSE_TILE_HAVE_AVX2
             /* `done` is declared only in a build that has the kernel it
              * guards, so a build without AVX2 compiles the scalar chain below

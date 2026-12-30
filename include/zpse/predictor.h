@@ -27,6 +27,24 @@ typedef enum ZpsePredictorId {
     ZPSE_P_STRIDE_3       = 11  /* x_hat = out[p-3]; interleaved RGB etc. */
 } ZpsePredictorId;
 
+/* Period of a STRIDE predictor (ids 5..8 and 11). Shared by the tile,
+ * dense and segment paths so all three agree on every predictor id. */
+static inline uint32_t zpse_predictor_stride(uint8_t predictor_id)
+{
+    switch (predictor_id) {
+    case ZPSE_P_STRIDE_1:
+        return 1u;
+    case ZPSE_P_STRIDE_2:
+        return 2u;
+    case ZPSE_P_STRIDE_3:
+        return 3u;
+    case ZPSE_P_STRIDE_4:
+        return 4u;
+    default:
+        return 8u;
+    }
+}
+
 /* Live lane histories (kept in registers/stack, <= 16 bytes). Every tile
  * reads these as its entry state. The two arrays MUST stay adjacent: the
  * hot reset writes both with one 16-byte memset from last[]. */
