@@ -64,18 +64,21 @@ static int api_is_mrd1(const uint8_t *in, size_t in_len)
  * a 7-bit-ASCII sample, rlefast needs >=90% of that same sample inside runs of
  * >=4 narrow bytes, f64fast needs n%8==0 and a small, dominant alphabet in
  * byte 7 of a few evenly spaced lanes. Tried serially, non-target data pays
- * for every gate before falling back to PSE1. These two helpers gather the
- * same verdicts once, so the attempts in zpse_compress_frame_ex can skip a
- * codec whose gate is certainly false.
+ * for every gate before falling back to PSE1. The sample helper below gathers
+ * the repack and rlefast verdicts in one walk, and the f64 gate is shared
+ * with f64fast.c, so the attempts in zpse_compress_frame_ex can skip a codec
+ * whose gate is certainly false.
  *
  * Each test is a NECESSARY condition for its codec to commit: a clear flag
  * means that codec would decline on its own, so skipping it cannot change a
  * verdict or a byte of output. A set flag only means the codec is still worth
  * calling; its own gate and capacity checks remain the final authority. The
- * attempt order is deliberately left as repack, rlefast, f64fast -- several
- * codecs can accept the same input, and reordering would change which magic
- * the first commit writes. No pre-gate fact is computed for a codec that was
- * not opted in. DPCM1 and MRD are not part of this opt-in set: they run
+ * f64fast gate is the same function f64fast.c itself calls, and the sample
+ * helper below mirrors repack/rlefast's first-64-KiB test, so no verdict can
+ * drift. The attempt order is deliberately left as repack, rlefast, f64fast --
+ * several codecs can accept the same input, and reordering would change which
+ * magic the first commit writes. No pre-gate fact is computed for a codec that
+ * was not opted in. DPCM1 and MRD are not part of this opt-in set: they run
  * unconditionally (subject only to CHECKSUM) in a separate block below, and
  * each opens with its own prefix probe and content gate, so neither needs a
  * shared pre-gate fact. */
@@ -108,43 +111,6 @@ static void api_wf_sample_gates(const uint8_t *in, size_t n,
     }
     /* rlefast declines when good*10 < m*9; commit needs the complement. */
     *rle_ok = (good * 10u >= (uint64_t)m * 9u);
-}
-
-static int api_wf_f64_gate(const uint8_t *in, size_t n)
-{
-    /* Byte-for-byte the shape predicate in zpse_f64fast_encode's gate: lanes
-     * are sampled at i*step for i in [0,sample), so a different stride could
-     * change a verdict near the distinct/dominance thresholds. */
-    uint32_t hi[256] = {0};
-    uint32_t lanes, sample, step, i, b, max = 0u, distinct = 0u;
-
-    if (n == 0u || (n & 7u) != 0u || n > (size_t)UINT32_MAX) {
-        return 0;
-    }
-    lanes = (uint32_t)n / 8u;
-    sample = lanes < 8192u ? lanes : 8192u;
-    if (sample == 0u) {
-        return 0;
-    }
-    step = lanes / sample;
-    for (i = 0u; i < sample; ++i) {
-        ++hi[in[(size_t)(i * step) * 8u + 7u]];
-    }
-    for (b = 0u; b < 256u; ++b) {
-        if (hi[b] != 0u) {
-            ++distinct;
-            if (hi[b] > max) {
-                max = hi[b];
-            }
-        }
-    }
-    if (distinct > 8u) {
-        return 0;
-    }
-    if (distinct > 2u && max * 10u < sample * 6u) {
-        return 0;
-    }
-    return 1;
 }
 
 const char *zpse_version_string(void)
@@ -319,8 +285,7 @@ int zpse_whole_frame_try(const uint8_t *in, size_t n, uint8_t *out,
         }
         /* Evaluate the lane probe last and only if this codec can still be
          * reached; repack or rlefast committing above skips it entirely. */
-        if (f64_on && n <= (size_t)UINT32_MAX &&
-            (!use_gate || api_wf_f64_gate(in, n))) {
+        if (f64_on && (!use_gate || zpse_f64fast_looks_like(in, n))) {
             uint32_t cap32 = (out_cap > (size_t)UINT32_MAX)
                                  ? UINT32_MAX : (uint32_t)out_cap;
             uint32_t f64_len = 0;

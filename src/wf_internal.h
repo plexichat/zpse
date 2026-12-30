@@ -107,6 +107,10 @@ static inline int zpse_wf_flags_ok(uint32_t enc_flags)
 extern "C" {
 #endif
 
+/* The f64fast shape gate, shared with the frame pre-gate so both use the one
+ * predicate in f64fast.c. n must fit in uint32 for the gate to accept. */
+int zpse_f64fast_looks_like(const uint8_t *in, size_t n);
+
 /* Try the whole-frame forms in their fixed order; the first commit wins.
  * Returns 1 and sets *out_len_out when `out` holds a complete frame, or 0
  * without touching `out` or *out_len_out when every codec declines. `in`, `out`,

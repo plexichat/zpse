@@ -26,6 +26,8 @@
 #include "zpse/transform.h"
 #include "zpse/types.h"
 
+#include "wf_internal.h"
+
 #include <string.h>
 
 /* envelope + frame header + raw input + generous tile/palette expansion
@@ -87,6 +89,14 @@ static int looks_like_f64(const uint8_t *in, uint32_t n)
     return 1;
 }
 
+/* The one shape gate: f64fast_encode calls this directly and the frame
+ * pre-gate calls the same predicate, so the two verdicts cannot drift. */
+int zpse_f64fast_looks_like(const uint8_t *in, size_t n)
+{
+    if (n == 0u || n > (size_t)UINT32_MAX) return 0;
+    return looks_like_f64(in, (uint32_t)n);
+}
+
 int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
                         uint8_t *out, uint32_t out_cap, uint32_t *out_len,
                         void *enc_arena)
@@ -140,10 +150,11 @@ int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
     zpse_frame_header_write(&fh, fb);
 
     /* Transform 9 is DELTA_TRANSPOSE_8: width 8, one seed byte per plane. */
-    for (off = 0u; off < n; off += ZPSE_F64FAST_BLOCK_SIZE) {
-        uint32_t chunk = (off + ZPSE_F64FAST_BLOCK_SIZE <= n)
-                             ? ZPSE_F64FAST_BLOCK_SIZE : (n - off);
-        uint32_t last = (off + chunk >= n) ? 1u : 0u;
+    for (off = 0u; off < n; ) {
+        uint32_t remain = n - off;
+        uint32_t chunk = (remain >= ZPSE_F64FAST_BLOCK_SIZE)
+                             ? ZPSE_F64FAST_BLOCK_SIZE : remain;
+        uint32_t last = (chunk == remain) ? 1u : 0u;
         ZpseTransformMeta tm;
         uint8_t *planes[16];
         uint32_t lens[16], segsz[16];
@@ -175,19 +186,34 @@ int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
 
         base = (uint64_t)ZPSE_BLOCK_HEADER_SIZE + meta_len +
                (uint64_t)sc * ZPSE_SEG_DIR_ENTRY_SIZE;
+        if (pos > (size_t)fcap ||
+            base > (uint64_t)fcap - (uint64_t)pos) {
+            return ZPSE_F64FAST_DECLINE;
+        }
         e.flat_covered = 0u;
         e.flat_paid = 0u;
         for (s = 0u; s < sc; ++s) {
             uint64_t at = base + cum;
+            uint32_t segcap;
             uint8_t lit = lens[s] != 0u ? planes[s][0] : 0u;
-            int wl = zpse_segment_encode(&e, &lanes, planes[s], lens[s], lit,
-                                         fb + pos + (size_t)at,
-                                         fcap - (uint32_t)pos - (uint32_t)at,
-                                         0u, 0u);
-            if (wl < (int)ZPSE_SEGMENT_HEADER_SIZE)
+            int wl;
+
+            if (at > (uint64_t)fcap - (uint64_t)pos) {
                 return ZPSE_F64FAST_DECLINE;
+            }
+            segcap = (uint32_t)((uint64_t)fcap - (uint64_t)pos - at);
+            wl = zpse_segment_encode(&e, &lanes, planes[s], lens[s], lit,
+                                     fb + pos + (size_t)at, segcap, 0u, 0u);
+            if (wl < (int)ZPSE_SEGMENT_HEADER_SIZE ||
+                (uint64_t)wl > (uint64_t)segcap) {
+                return ZPSE_F64FAST_DECLINE;
+            }
             segsz[s] = (uint32_t)wl;
             cum += (uint64_t)wl;
+        }
+        if (cum > (uint64_t)UINT32_MAX - base ||
+            base + cum > (uint64_t)fcap - (uint64_t)pos) {
+            return ZPSE_F64FAST_DECLINE;
         }
         total = (uint32_t)(base + cum);
 
@@ -216,7 +242,9 @@ int zpse_f64fast_encode(const uint8_t *in, uint32_t n,
         h.header_size = ZPSE_BLOCK_HEADER_SIZE;
         zpse_block_header_serialize(fb + pos, &h);
         pos += total;
+        off += chunk;
     }
+    if (pos > (size_t)UINT32_MAX) return ZPSE_F64FAST_DECLINE;
     flen = (uint32_t)pos;
 
     /* Raw-envelope check: both forms carry the same 24-byte envelope, so the
