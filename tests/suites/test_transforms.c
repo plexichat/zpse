@@ -24,9 +24,9 @@
 
 _Alignas(64) static uint8_t in[MAXN];
 _Alignas(64) static uint8_t out[MAXN];
-/* A w=2 split of a 64 KiB block is two 32 KiB planes. */
-_Alignas(64) static uint8_t planes[16][32768];
-_Alignas(64) static uint8_t ref[16][32768];
+/* A width-1 split of a 64 KiB block is one 64 KiB plane. */
+_Alignas(64) static uint8_t planes[16][MAXN];
+_Alignas(64) static uint8_t ref[16][MAXN];
 
 static int is_delta(unsigned id)
 {

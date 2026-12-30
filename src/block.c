@@ -3364,10 +3364,9 @@ int zpse_block_encode(ZpseEncoder *e, const uint8_t *in, uint32_t n,
 #endif
 
     /* The TEXT form is offered only to a gated block with one candidate: the
-     * gate has already proved the input is plain text. Price it once here so
-     * the final commit can compare against the sweep without a second scan;
-     * the writer repeats the price when it actually builds the block (its
-     * signature is fixed and it must stay callable on its own). A token
+     * gate has already proved the input is plain text. Its payload length is
+     * the ascii_price computed by the gate scan, reused here and handed to
+     * the writer as plen, so no second full-block scan is paid. A token
      * stream whose envelope would overflow the header's u16 size declines. */
     int text_eligible = (e->ascii_gate != 0u) && (ncand == 1) &&
                         (n >= (uint32_t)ZPSE_ASCII_MIN_BLOCK);

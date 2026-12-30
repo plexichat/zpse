@@ -202,9 +202,9 @@ uint32_t zpse_ascii_pack_stream(const uint8_t *in, uint32_t n, uint8_t *out);
  * OR-reduces the high bit of every loaded byte into `*all_ascii` (set to 1
  * iff every byte was < 0x80). This lets a caller pack a cache-resident chunk
  * and learn its ASCII verdict from the same walk, instead of scanning first.
- * The output buffer needs exactly zpse_ascii_len(n) bytes. Returns 0 and sets
- * *all_ascii to 0 if all_ascii is NULL or the pointers are NULL (n == 0 sets
- * *all_ascii to 1 and returns 0). */
+ * The output buffer needs exactly zpse_ascii_len(n) bytes. Returns 0 if
+ * all_ascii or in/out is NULL (sets *all_ascii to 0 when all_ascii is not
+ * NULL and in/out is NULL); n == 0 sets *all_ascii to 1 and returns 0. */
 uint32_t zpse_ascii_pack_checked(const uint8_t *in, uint32_t n, uint8_t *out,
                                  int *all_ascii);
 void zpse_ascii_unpack_stream(const uint8_t *in, uint32_t in_len,

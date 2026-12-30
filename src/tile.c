@@ -107,11 +107,9 @@ static uint16_t tile_cap16(uint32_t n)
 
 /* ---- ASCII pack form --------------------------------------------- *
  *
- * 7 bits a byte, MSB first: byte i contributes its low seven bits, the
- * stream is flushed a byte at a time, and the final partial byte is padded
- * with zeros. The accumulator never holds more than 7 + 7 bits between
- * flushes, so 32 bits are enough and the loop is two ALU ops per byte more
- * than the copy it replaces. See tile.h for the record shape. */
+ * 7 bits a byte, eight input bytes packed into seven consecutive payload
+ * bytes as a little-endian 56-bit group; a short final group is truncated
+ * to its 7r bits. See tile.h for the record shape and the group layout. */
 
 uint32_t zpse_tile_ascii_len(uint16_t nt)
 {

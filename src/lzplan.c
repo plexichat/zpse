@@ -438,10 +438,11 @@ int zpse_block_lz_wins(uint32_t n, uint8_t *stream, uint32_t lz_total,
 }
 
 /* A candidate that is committed without passing through zpse_block_lz_wins
- * still needs its count word filled in: the encoder only writes a placeholder,
- * and a later Huffman wrap codes every payload byte, so a wrong count would
- * change the output bytes. Called only after the caller's size gate has
- * accepted the stream. */
+ * still needs its count word filled in: a parser stream carries its exact
+ * count as known_cmds, while LZ4_compress_default leaves a placeholder that
+ * must be walked; a later Huffman wrap codes every payload byte, so a wrong
+ * count would change the output bytes. Called only after the caller's size
+ * gate has accepted the stream. */
 void zpse_block_lz_finish_count(uint8_t *stream, uint32_t total,
                                 uint32_t known_cmds)
 {
