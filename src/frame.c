@@ -137,13 +137,21 @@ static void zpse_frame_pack28(uint8_t out[32], const ZpseFrameHeader *h)
     zpse_store_u32le(out + 24, h->frame_index_offset);
 }
 
+/* Re-seal the header: the CRC covers the 28 bytes before it, so building it
+ * or patching frame_index_offset means recomputing it. */
+static void zpse_frame_reseal(ZpseFrameHeader *h)
+{
+    uint8_t tmp[32];
+
+    zpse_frame_pack28(tmp, h);
+    h->header_crc32c = zpse_crc32c(tmp, 28u);
+}
+
 int zpse_frame_header_build(ZpseFrameHeader *h, uint32_t nominal_block_size,
                             uint64_t content_size, int content_valid,
                             uint32_t block_count, int count_valid,
                             int with_index)
 {
-    uint8_t tmp[32];
-
     if (h == 0) {
         return ZPSE_BAD_ARG;
     }
@@ -163,19 +171,8 @@ int zpse_frame_header_build(ZpseFrameHeader *h, uint32_t nominal_block_size,
     h->block_count = count_valid ? block_count : UINT32_MAX;
     /* Index payload (if any) is patched by the caller afterwards. */
     h->frame_index_offset = 0u;
-    zpse_frame_pack28(tmp, h);
-    h->header_crc32c = zpse_crc32c(tmp, 28u);
+    zpse_frame_reseal(h);
     return ZPSE_OK;
-}
-
-/* Re-seal the header after a field moved: the CRC covers the 28 bytes
- * before it, so patching frame_index_offset means recomputing it. */
-static void zpse_frame_reseal(ZpseFrameHeader *h)
-{
-    uint8_t tmp[32];
-
-    zpse_frame_pack28(tmp, h);
-    h->header_crc32c = zpse_crc32c(tmp, 28u);
 }
 
 int zpse_frame_header_write(const ZpseFrameHeader *h, uint8_t out[32])
@@ -219,14 +216,9 @@ int zpse_frame_header_read(ZpseFrameHeader *h, const uint8_t in[32])
         tmp.nominal_block_size > ZPSE_MAX_BLOCK_SIZE) {
         return ZPSE_BAD_HEADER;
     }
-    if ((tmp.frame_flags & ZPSE_F_FRAME_INDEX) != 0u) {
-        if (tmp.frame_index_offset == 0u) {
-            return ZPSE_BAD_HEADER;
-        }
-    } else {
-        if (tmp.frame_index_offset != 0u) {
-            return ZPSE_BAD_HEADER;
-        }
+    if (((tmp.frame_flags & ZPSE_F_FRAME_INDEX) != 0u) !=
+        (tmp.frame_index_offset != 0u)) {
+        return ZPSE_BAD_HEADER;
     }
     /* content_size / block_count sentinel-vs-validity mismatch is advisory
      * only: no rejection here. */
@@ -330,12 +322,6 @@ int zpse_frame_decode_ex(ZpseDecoder *d, const uint8_t *in, size_t in_len,
                 }
                 blk_flags = bh.block_flags;
             }
-        }
-        if (comp_sz < (uint32_t)ZPSE_BLOCK_HEADER_SIZE_SHORT) {
-            return ZPSE_BAD_HEADER;
-        }
-        if ((size_t)comp_sz > rem) {
-            return ZPSE_TRUNCATED;
         }
         is_last = (blk_flags & ZPSE_B_LAST) != 0;
         if (uncomp_sz < ZPSE_MIN_BLOCK_SIZE ||
@@ -859,7 +845,7 @@ int zpse_frame_encode_ex(ZpseEncoder *e, const uint8_t *in, size_t n,
     *out_len_out = 0;
     nblocks = n / (size_t)nominal_block_size +
         ((n % (size_t)nominal_block_size) != 0u ? 1u : 0u);
-    if (nblocks == 0 || nblocks > (size_t)UINT32_MAX) {
+    if (nblocks > (size_t)UINT32_MAX) {
         return ZPSE_BAD_ARG;
     }
     if (out_cap < ZPSE_FRAME_HEADER_SIZE) {
