@@ -286,6 +286,23 @@ static uint32_t tl_literals(const uint8_t *s, uint32_t n, uint8_t *dst,
     return (uint32_t)need;
 }
 
+/* Finish a parser result: fall back to a literal-only block, then record the
+ * exact command count the parser stored in the payload header. */
+static uint32_t lz4_finish(const uint8_t *in, uint32_t n, uint8_t *dst,
+                           uint32_t cap, uint32_t r, uint32_t *cmds_out)
+{
+    if (r == 0u) {
+        r = tl_literals(in, n, dst, cap);
+    }
+    if (r == 0u) {
+        return 0u;
+    }
+    if (cmds_out != 0) {
+        *cmds_out = zpse_load_u32le(dst + 4u);
+    }
+    return r;
+}
+
 /* One parser entry for levels 1-7 (base) and levels 8-9 (base plus the
  * stronger parse, whichever stream is smaller). Blocks above 64 KiB use the
  * big-base parser at every level: the strong parser's staging buffer is
@@ -338,16 +355,7 @@ static uint32_t lz4_encode_payload(const uint8_t *in, uint32_t n,
     }
     r = (n <= 65536u) ? tl_parse_base(in, n, dst, cap, table)
                       : tl_parse_base_big(in, n, dst, cap, table);
-    if (r == 0u) {
-        r = tl_literals(in, n, dst, cap);
-    }
-    if (r == 0u) {
-        return 0u;
-    }
-    if (cmds_out != 0) {
-        *cmds_out = zpse_load_u32le(dst + 4u);
-    }
-    return r;
+    return lz4_finish(in, n, dst, cap, r, cmds_out);
 }
 
 /* The tile-body encoder keeps the vendor default's width-4 hash and the
@@ -367,16 +375,7 @@ uint32_t zpse_lz4_encode_tile(const uint8_t *in, uint32_t n, uint8_t *dst,
     }
     r = (n <= 65536u) ? tl_parse_tile(in, n, dst, cap, scratch)
                       : tl_parse_base_big(in, n, dst, cap, scratch);
-    if (r == 0u) {
-        r = tl_literals(in, n, dst, cap);
-    }
-    if (r == 0u) {
-        return 0u;
-    }
-    if (cmds_out != 0) {
-        *cmds_out = zpse_load_u32le(dst + 4u);
-    }
-    return r;
+    return lz4_finish(in, n, dst, cap, r, cmds_out);
 }
 
 uint32_t zpse_lz4_encode_level(const uint8_t *in, uint32_t n, uint8_t *dst,
@@ -392,16 +391,7 @@ uint32_t zpse_lz4_encode_level(const uint8_t *in, uint32_t n, uint8_t *dst,
         return 0u;
     }
     r = text_lz_encode_level(in, n, dst, cap, scratch, level);
-    if (r == 0u) {
-        r = tl_literals(in, n, dst, cap);
-    }
-    if (r == 0u) {
-        return 0u;
-    }
-    if (cmds_out != 0) {
-        *cmds_out = zpse_load_u32le(dst + 4u);
-    }
-    return r;
+    return lz4_finish(in, n, dst, cap, r, cmds_out);
 }
 
 uint32_t zpse_lz4_encode(const uint8_t *in, uint32_t n, uint8_t *dst,
@@ -425,10 +415,7 @@ uint32_t zpse_lz4_encode_sample(const uint8_t *in, uint32_t n, uint8_t *dst,
         return 0u;
     }
     r = tl_parse_sample(in, n, dst, cap, table);
-    if (r == 0u) {
-        r = tl_literals(in, n, dst, cap);
-    }
-    return r;
+    return lz4_finish(in, n, dst, cap, r, 0);
 }
 
 static int lz4_decode(const uint8_t *in, uint32_t in_len, uint8_t *out,
